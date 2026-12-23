@@ -979,6 +979,14 @@ window.PuUI = (() => {
     return { cell, rows };
   }
 
+  function applyWidgetBox(widgetEl, instance, cell) {
+    const gap = 4;
+    widgetEl.style.left = (instance.col * cell + gap) + 'px';
+    widgetEl.style.top = (instance.row * cell + gap) + 'px';
+    widgetEl.style.width = Math.max(40, instance.colSpan * cell - gap * 2) + 'px';
+    widgetEl.style.height = Math.max(40, instance.rowSpan * cell - gap * 2) + 'px';
+  }
+
   function widgetSizeClassForHeight(heightPx) {
     if (heightPx < 86) return 'widget-size-s';
     if (heightPx < 150) return 'widget-size-m';
@@ -1225,10 +1233,7 @@ window.PuUI = (() => {
         instance.rowSpan = clampNumber(Math.round(drag.start.rowSpan + dyCells), 1, Math.max(1, drag.rows - instance.row));
       }
       const { cell } = gridMetrics();
-      widgetEl.style.left = (instance.col * cell) + 'px';
-      widgetEl.style.top = (instance.row * cell) + 'px';
-      widgetEl.style.width = (instance.colSpan * cell) + 'px';
-      widgetEl.style.height = (instance.rowSpan * cell) + 'px';
+      applyWidgetBox(widgetEl, instance, cell);
       updateWidgetSizeClass(widgetEl);
     });
 
@@ -1250,10 +1255,7 @@ window.PuUI = (() => {
     homeWidgets.forEach((instance) => {
       const widgetEl = el('div', 'home-widget is-' + instance.type, null, homeCanvasEl);
       widgetEl.dataset.instanceId = instance.instanceId;
-      widgetEl.style.left = (instance.col * cell) + 'px';
-      widgetEl.style.top = (instance.row * cell) + 'px';
-      widgetEl.style.width = (instance.colSpan * cell) + 'px';
-      widgetEl.style.height = (instance.rowSpan * cell) + 'px';
+      applyWidgetBox(widgetEl, instance, cell);
       attachWidgetInteractions(widgetEl, instance);
       updateWidgetSizeClass(widgetEl);
       renderWidgetContent(instance.type, widgetEl);
