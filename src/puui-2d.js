@@ -334,7 +334,7 @@ window.PuUI = (() => {
   }
 
   function openAppDrawer() {
-    if (screenState !== 'on' || currentAppId || drawerOpen) return;
+    if (screenState !== 'on' || currentAppId || drawerOpen || homeEditMode) return;
     drawerOpen = true;
     drawerSearchInputEl.value = '';
     filterDrawerApps();
@@ -1611,7 +1611,7 @@ window.PuUI = (() => {
       return;
     }
 
-    if (screenState === 'on' && !currentAppId && !drawerOpen && !shadeOpen && dy < -70 && Math.abs(dx) < 100) {
+    if (screenState === 'on' && !currentAppId && !drawerOpen && !shadeOpen && !homeEditMode && dy < -70 && Math.abs(dx) < 100) {
       openAppDrawer();
     }
     void inStatusZone;
