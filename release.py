@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent
-REPO = "hatedfame/puui"
+REPO = "hatedfame/TecnoSpark-20"
 API = "https://api.github.com"
 
 

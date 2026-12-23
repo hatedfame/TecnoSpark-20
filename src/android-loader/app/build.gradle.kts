@@ -13,7 +13,7 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "1.0.0"
-        buildConfigField("String", "GITHUB_REPO", "\"hatedfame/puui\"")
+        buildConfigField("String", "GITHUB_REPO", "\"hatedfame/TecnoSpark-20\"")
     }
 
     buildTypes {
