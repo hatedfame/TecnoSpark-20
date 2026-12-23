@@ -70,7 +70,9 @@ class PuUIActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) webView.goBack() else finish()
+                webView.evaluateJavascript("(window.PuUI && PuUI.handleBack) ? String(PuUI.handleBack()) : 'false'") { result ->
+                    if (result != "true") finish()
+                }
             }
         })
 
