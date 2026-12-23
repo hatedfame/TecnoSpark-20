@@ -610,7 +610,6 @@ PuUI.app({
             card.style.display = title.includes(tabSearch.value.toLowerCase()) ? '' : 'none';
           });
         };
-        PuUI.rise(grid.children, 70);
         return;
       }
 

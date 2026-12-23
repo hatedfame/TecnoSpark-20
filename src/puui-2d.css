@@ -117,8 +117,6 @@
   background: rgb(20 22 26 / 72%);
   border: 1px solid rgb(255 255 255 / 14%);
   color: #fff;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 
 @media (min-width: 560px) and (min-height: 640px) {
@@ -320,11 +318,9 @@
 }
 
 .glass-card {
-  background: var(--glass);
+  background: var(--con2);
   border: 1px solid var(--line);
   border-radius: 28px;
-  backdrop-filter: blur(22px) saturate(1.5);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5);
 }
 
 .win {
@@ -579,10 +575,8 @@
   padding: 16px 18px;
   border: 1px solid var(--line);
   border-radius: 28px;
-  background: var(--glass);
+  background: var(--con2);
   color: var(--on);
-  backdrop-filter: blur(22px) saturate(1.5);
-  -webkit-backdrop-filter: blur(22px) saturate(1.5);
   overflow: hidden;
   touch-action: pan-y;
   transition: transform 0.35s cubic-bezier(0.32, 0.72, 0.24, 1), box-shadow 0.35s ease;
@@ -591,7 +585,6 @@
 #scr2.home-editing .home-widget {
   touch-action: none;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--pri) 55%, transparent);
-  animation: widget-wiggle 0.28s ease-in-out infinite alternate;
 }
 
 .home-widget.dragging {
@@ -603,15 +596,6 @@
   transition: none;
 }
 
-@keyframes widget-wiggle {
-  from {
-    rotate: -0.35deg;
-  }
-
-  to {
-    rotate: 0.35deg;
-  }
-}
 
 .widget-delete,
 .widget-resize {
@@ -1102,9 +1086,7 @@
   display: flex;
   flex-direction: column;
   padding: 54px 18px 62px;
-  background: color-mix(in srgb, var(--sur) 76%, transparent);
-  backdrop-filter: blur(28px) saturate(1.6);
-  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  background: var(--sur);
   transform: translateY(103%);
   visibility: hidden;
   transition: transform 0.55s cubic-bezier(0.32, 0.72, 0.24, 1), visibility 0s 0.55s;
@@ -1206,9 +1188,7 @@
   padding: 56px 16px 22px;
   border-bottom: 1px solid var(--line);
   border-radius: 0 0 32px 32px;
-  background: color-mix(in srgb, var(--sur) 86%, transparent);
-  backdrop-filter: blur(28px) saturate(1.6);
-  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  background: var(--sur);
   transform: translateY(-104%);
   visibility: hidden;
   transition: transform 0.5s cubic-bezier(0.32, 0.72, 0.24, 1), visibility 0s 0.5s;
@@ -1425,7 +1405,6 @@
   border-radius: 50% 22% 50% 22%;
   background: var(--con);
   color: var(--pri);
-  animation: intro-morph 8s ease-in-out infinite alternate;
 }
 
 .intro-shape--circle {
@@ -1440,16 +1419,6 @@
   font-size: 62px;
 }
 
-@keyframes intro-morph {
-  50% {
-    border-radius: 30%;
-    rotate: 8deg;
-  }
-
-  to {
-    border-radius: 22% 50% 22% 50%;
-  }
-}
 
 .intro-title {
   margin: 8px 0 0;
@@ -1636,11 +1605,9 @@
   height: 68px;
   border-radius: 50%;
   border: 1px solid var(--line);
-  background: var(--glass);
+  background: var(--con2);
   color: #fff;
   font-size: 22px;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
 }
 
 .browser {
@@ -1977,7 +1944,6 @@
   width: 64px;
   height: 64px;
   color: var(--claude-accent);
-  animation: claude-spark-breathe 3.2s ease-in-out infinite;
 }
 
 .claude-spark svg {
@@ -1986,16 +1952,6 @@
   display: block;
 }
 
-@keyframes claude-spark-breathe {
-  0%,
-  100% {
-    transform: scale(1) rotate(0deg);
-  }
-
-  50% {
-    transform: scale(1.06) rotate(8deg);
-  }
-}
 
 .claude-greeting {
   max-width: 300px;
@@ -2444,7 +2400,7 @@
   background: currentColor;
   opacity: 0;
   pointer-events: none;
-  animation: ripple 0.9s ease-out;
+  animation: ripple 0.45s ease-out;
 }
 
 @keyframes ripple {
@@ -2472,8 +2428,6 @@
   border: 1px solid var(--line);
   border-radius: 30px;
   background: color-mix(in srgb, var(--sur) 82%, transparent);
-  backdrop-filter: blur(26px) saturate(1.6);
-  -webkit-backdrop-filter: blur(26px) saturate(1.6);
   transform: translateY(150%);
   visibility: hidden;
   transition: transform 0.55s cubic-bezier(0.32, 0.72, 0.24, 1), visibility 0s 0.55s;
@@ -2534,9 +2488,7 @@
   display: flex;
   flex-direction: column;
   padding: 54px 18px 64px;
-  background: color-mix(in srgb, var(--sur) 94%, transparent);
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+  background: var(--sur);
   transform: translateY(103%);
   visibility: hidden;
   transition: transform 0.55s cubic-bezier(0.32, 0.72, 0.24, 1), visibility 0s 0.55s;
@@ -2619,8 +2571,6 @@
   color: #fff;
   font-size: 12px;
   font-weight: 600;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 .wallpaper-check {

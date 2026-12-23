@@ -756,9 +756,15 @@
     material.needsUpdate = true;
   }
 
-  window.Phone3D = { setScreenOn };
+  window.Phone3D = {
+    setScreenOn,
+    setRenderingPaused(paused) {
+      if (paused) renderer.setAnimationLoop(null);
+      else renderer.setAnimationLoop(animateFrame);
+    },
+  };
 
-  renderer.setAnimationLoop((time) => {
+  function animateFrame(time) {
     if (spinning) targetYaw += 0.006;
 
     pitch += (targetPitch - pitch) * 0.08;
@@ -797,5 +803,6 @@
     camera.position.set(0, distance * 0.16, distance);
     camera.lookAt(0, 0, 0);
     renderer.render(scene, camera);
-  });
+  }
+  renderer.setAnimationLoop(animateFrame);
 })();

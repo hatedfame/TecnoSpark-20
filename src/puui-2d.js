@@ -181,7 +181,7 @@ window.PuUI = (() => {
         { opacity: 0, transform: 'translateY(48px) scale(0.85)' },
         { opacity: 1, transform: 'none' },
       ], {
-        duration: 900,
+        duration: 450,
         delay: index * step,
         easing: 'cubic-bezier(.05,.7,.1,1)',
         fill: 'backwards',
@@ -400,7 +400,6 @@ window.PuUI = (() => {
     filterDrawerApps();
     drawerEl.classList.add('open');
     syncStatusBar();
-    animateRise(drawerGridEl.children, 45);
   }
 
   function closeAppDrawer() {
@@ -1450,9 +1449,8 @@ window.PuUI = (() => {
       win.animate([
         { transform: 'scale(0.15)', opacity: 0, borderRadius: '80px' },
         { transform: 'none', opacity: 1, borderRadius: '0px' },
-      ], { duration: 750, easing: 'cubic-bezier(.05,.7,.1,1)' });
+      ], { duration: 420, easing: 'cubic-bezier(.05,.7,.1,1)' });
     }
-    animateRise(mainEl.querySelectorAll(currentAppId ? '.win > *' : '.home-canvas, .home-apps, .home-hint'), 120);
   }
 
   const introSlides = [
@@ -1512,8 +1510,6 @@ window.PuUI = (() => {
         if (event.key === 'Enter') advance();
       };
     }
-
-    animateRise(intro.children, 130);
   }
 
   function showScreen(nextState) {
@@ -1546,7 +1542,6 @@ window.PuUI = (() => {
           '<div class="lock-greeting">' + (name ? 'Привет, ' + escapeHtml(name) : '') + '</div>' +
           '<button id="unlock-button" type="button"><span class="ph ph-lock"></span><span>Смахните вверх или нажмите</span></button>' +
         '</div>';
-      animateRise(mainEl.querySelectorAll('.lock-screen > *'), 160);
     } else if (nextState === 'pin') {
       pinValue = '';
       const keys = [1, 2, 3, 4, 5, 6, 7, 8, 9, '⌫', 0];
@@ -1558,7 +1553,6 @@ window.PuUI = (() => {
             keys.map((key) => '<button type="button" data-key="' + key + '">' + key + '</button>').join('') +
           '</div>' +
         '</div>';
-      animateRise(mainEl.querySelectorAll('.pin-keys button, .pin-dots'), 35);
     } else if (nextState === 'on') {
       currentAppId = null;
       renderCurrent();
@@ -1605,6 +1599,7 @@ window.PuUI = (() => {
   function hidePhone() {
     osEl.classList.remove('open');
     osEl.setAttribute('aria-hidden', 'true');
+    if (window.Phone3D) window.Phone3D.setRenderingPaused(false);
     if (screenState === 'on') showScreen('lock');
   }
 
@@ -1766,7 +1761,10 @@ window.PuUI = (() => {
         screenEl.dataset.s = 'off';
         resetOs();
         screenTextureOn = false;
-        if (window.Phone3D) window.Phone3D.setScreenOn(false);
+        if (window.Phone3D) {
+          window.Phone3D.setScreenOn(false);
+          window.Phone3D.setRenderingPaused(false);
+        }
         osEl.classList.remove('open');
         osEl.setAttribute('aria-hidden', 'true');
         syncStatusBar();
@@ -1812,6 +1810,7 @@ window.PuUI = (() => {
   byId('power-screen').onclick = () => {
     osEl.classList.add('open');
     osEl.removeAttribute('aria-hidden');
+    if (window.Phone3D) window.Phone3D.setRenderingPaused(true);
     screenEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600 });
     if (screenState === 'off') {
       screenTextureOn = true;
