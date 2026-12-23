@@ -69,6 +69,7 @@ def main() -> None:
     body = ""
     if args.notes_file:
         body = args.notes_file.read_text(encoding="utf-8")
+        assets["changelog.txt"] = args.notes_file
 
     status, release_or_error = api_request("GET", f"/repos/{REPO}/releases/tags/{tag}", token)
     if status == 200:
