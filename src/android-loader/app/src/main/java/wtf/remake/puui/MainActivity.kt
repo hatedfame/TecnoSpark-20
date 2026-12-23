@@ -4,13 +4,67 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.view.View
-import android.widget.ProgressBar
-import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -20,7 +74,25 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-class MainActivity : AppCompatActivity() {
+private val Clay = Color(0xFFD97757)
+private val ClayDark = Color(0xFFC6613F)
+private val Cream = Color(0xFFFAF9F5)
+
+private enum class ChangeKind(val badgeBackground: Color, val badgeText: Color) {
+    ADDED(Color(0xFF3D7A3A), Color(0xFFB9F2A0)),
+    REMOVED(Color(0xFF6E2B27), Color(0xFFFFA69E)),
+    CHANGED(Color(0xFF6B5518), Color(0xFFFFD166)),
+    OTHER(Color(0xFF4B3470), Color(0xFFCDB4FF)),
+}
+
+private sealed interface ChangelogEntry {
+    data class Header(val text: String) : ChangelogEntry
+    data class Item(val symbol: String, val text: String, val kind: ChangeKind) : ChangelogEntry
+}
+
+class MainActivity : ComponentActivity() {
+
+    private enum class Screen { SPLASH, CHANGELOG }
 
     private data class ReleaseInfo(
         val tag: String,
@@ -30,43 +102,45 @@ class MainActivity : AppCompatActivity() {
 
     private val preferences by lazy { getSharedPreferences("loader", MODE_PRIVATE) }
 
-    private lateinit var statusText: TextView
-    private lateinit var versionText: TextView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var openButton: MaterialButton
-    private lateinit var updateApkButton: MaterialButton
-
+    private var screen by mutableStateOf(Screen.SPLASH)
+    private var statusText by mutableStateOf("Проверяю обновления...")
+    private var checking by mutableStateOf(true)
+    private var ready by mutableStateOf(false)
+    private var downloadFraction by mutableStateOf<Float?>(null)
+    private var latestTag by mutableStateOf("")
+    private var latestBody by mutableStateOf("")
+    private var apkUpdateTag by mutableStateOf<String?>(null)
     private var apkDownloadUrl: String? = null
-    private var latestRelease: ReleaseInfo? = null
+    private var apkDownloading by mutableStateOf(false)
+    private var apkDownloadFraction by mutableStateOf<Float?>(null)
+    private var changelogVersion by mutableStateOf("")
+    private var changelogEntries by mutableStateOf<List<ChangelogEntry>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-
-        statusText = findViewById(R.id.statusText)
-        versionText = findViewById(R.id.versionText)
-        progressBar = findViewById(R.id.updateProgress)
-        openButton = findViewById(R.id.openButton)
-        updateApkButton = findViewById(R.id.updateApkButton)
-
-        updateVersionText()
-        openButton.isEnabled = false
-        openButton.setOnClickListener { openFromSplash() }
-        updateApkButton.setOnClickListener { downloadApkAndInstall() }
-
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Clay,
+                    onPrimary = Cream,
+                    secondary = ClayDark,
+                    background = Color(0xFF171310),
+                    surface = Color(0xFF211922),
+                ),
+            ) {
+                LoaderBackground {
+                    when (screen) {
+                        Screen.SPLASH -> SplashScreen()
+                        Screen.CHANGELOG -> ChangelogScreen()
+                    }
+                }
+            }
+        }
         lifecycleScope.launch { checkForUpdates() }
     }
 
     private fun installedHtmlVersion(): String =
         preferences.getString("html_version", BuildConfig.VERSION_NAME) ?: BuildConfig.VERSION_NAME
-
-    private fun updateVersionText() {
-        versionText.text = "PuUI " + installedHtmlVersion()
-    }
-
-    private fun setStatus(text: String) {
-        statusText.text = text
-    }
 
     private fun isNewerVersion(candidate: String, current: String): Boolean {
         val candidateParts = candidate.split(".").mapNotNull { it.toIntOrNull() }
@@ -111,7 +185,7 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun downloadToFile(urlText: String, target: File) {
+    private fun downloadToFile(urlText: String, target: File, onPercent: (Int) -> Unit = {}) {
         val connection = (URL(urlText).openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 60000
@@ -120,10 +194,26 @@ class MainActivity : AppCompatActivity() {
         if (connection.responseCode !in 200..299) {
             throw IOException("Скачивание не удалось: " + connection.responseCode)
         }
+        val total = connection.contentLengthLong
         val tempFile = File(target.parentFile, target.name + ".tmp")
         connection.inputStream.use { input ->
             tempFile.outputStream().use { output ->
-                input.copyTo(output, bufferSize = 8192)
+                val buffer = ByteArray(8192)
+                var downloaded = 0L
+                var lastPercent = -1
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                    downloaded += read
+                    if (total > 0) {
+                        val percent = (downloaded * 100 / total).toInt()
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            onPercent(percent)
+                        }
+                    }
+                }
             }
         }
         if (target.exists()) target.delete()
@@ -134,62 +224,160 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun checkForUpdates() {
-        setStatus("Проверяю обновления на GitHub...")
+        if (checking && ready) return
+        checking = true
+        ready = false
+        downloadFraction = null
+        statusText = "Проверяю обновления на GitHub..."
         try {
             val release = withContext(Dispatchers.IO) { fetchLatestRelease() }
             if (release.tag.isEmpty()) throw IOException("Релиз не найден")
 
+            latestTag = release.tag
+            latestBody = release.body
+            preferences.edit()
+                .putString("cached_tag", release.tag)
+                .putString("cached_body", release.body)
+                .apply()
+
             val apkAsset = release.assets["puui-loader.apk"]
             if (isNewerVersion(release.tag, BuildConfig.VERSION_NAME) && apkAsset != null) {
+                apkUpdateTag = release.tag
                 apkDownloadUrl = apkAsset
-                updateApkButton.text = "Обновить приложение до " + release.tag
-                updateApkButton.visibility = View.VISIBLE
+            } else {
+                apkUpdateTag = null
+                apkDownloadUrl = null
             }
 
             val currentHtmlVersion = installedHtmlVersion()
             val htmlAsset = release.assets["tecno.html"]
             var htmlWasDownloaded = false
             if (isNewerVersion(release.tag, currentHtmlVersion) && htmlAsset != null) {
-                setStatus("Нашлась версия " + release.tag + ". Скачиваю PuUI...")
                 withContext(Dispatchers.IO) {
-                    downloadToFile(htmlAsset, File(filesDir, "tecno.html"))
+                    downloadToFile(htmlAsset, File(filesDir, "tecno.html")) { percent ->
+                        downloadFraction = percent / 100f
+                        statusText = "Скачиваю PuUI " + release.tag + ": " + percent + "%"
+                    }
                 }
                 preferences.edit().putString("html_version", release.tag).apply()
                 htmlWasDownloaded = true
             }
 
-            latestRelease = release
-            updateVersionText()
-            progressBar.visibility = View.INVISIBLE
-            openButton.isEnabled = true
-            openButton.text = "Запустить PuUI"
-
-            if (apkDownloadUrl != null) {
-                setStatus("Нашлась версия " + release.tag + ". Можно обновить приложение или запустить PuUI как есть.")
-            } else if (htmlWasDownloaded) {
-                setStatus("Версия " + release.tag + " готова. Нажимайте запуск.")
-            } else {
-                setStatus("Все обновлено, версия " + installedHtmlVersion() + ". Можно запускать.")
+            downloadFraction = null
+            statusText = when {
+                apkUpdateTag != null -> "Нашлась версия " + release.tag + ". Можно обновить приложение или запустить PuUI как есть."
+                htmlWasDownloaded -> "Версия " + release.tag + " готова. Нажимайте запуск."
+                else -> "Все обновлено, версия " + installedHtmlVersion() + ". Можно запускать."
             }
         } catch (error: Exception) {
-            setStatus("Не удалось проверить обновления. Запустится установленная версия.")
-            progressBar.visibility = View.INVISIBLE
-            openButton.isEnabled = true
-            openButton.text = "Запустить PuUI"
+            downloadFraction = null
+            val cachedTag = preferences.getString("cached_tag", "") ?: ""
+            if (cachedTag.isNotEmpty()) {
+                latestTag = cachedTag
+                latestBody = preferences.getString("cached_body", "") ?: ""
+            }
+            statusText = "Не удалось проверить обновления: " + (error.message ?: "ошибка сети") +
+                ". Обычно интернет для GitHub тут капризный, PuUI все равно запустится."
         }
+        checking = false
+        ready = true
+    }
+
+    private fun parseChangelog(body: String): List<ChangelogEntry> {
+        val entries = mutableListOf<ChangelogEntry>()
+        for (rawLine in body.lines()) {
+            val line = rawLine.trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("#")) {
+                entries.add(ChangelogEntry.Header(line.trimStart('#').trim()))
+                continue
+            }
+            var symbol = "[~]"
+            var kind = ChangeKind.OTHER
+            var text = line
+            when {
+                line.startsWith("[+]") -> {
+                    symbol = "[+]"
+                    kind = ChangeKind.ADDED
+                    text = line.substring(3).trim()
+                }
+                line.startsWith("[-]") -> {
+                    symbol = "[-]"
+                    kind = ChangeKind.REMOVED
+                    text = line.substring(3).trim()
+                }
+                line.startsWith("[/]") -> {
+                    symbol = "[/]"
+                    kind = ChangeKind.CHANGED
+                    text = line.substring(3).trim()
+                }
+                line.startsWith("[~]") -> {
+                    symbol = "[~]"
+                    kind = ChangeKind.OTHER
+                    text = line.substring(3).trim()
+                }
+            }
+            text = text.removePrefix("-").removePrefix("*").trim().replace("**", "")
+            if (text.isNotEmpty()) {
+                entries.add(ChangelogEntry.Item(symbol, text, kind))
+            }
+        }
+        return entries
+    }
+
+    private fun openChangelog(version: String, body: String) {
+        changelogVersion = version
+        changelogEntries = parseChangelog(body)
+        if (version.isNotEmpty()) {
+            preferences.edit().putString("seen_version", version).apply()
+        }
+        screen = Screen.CHANGELOG
+    }
+
+    private fun openChangelogManual() {
+        val cachedTag = preferences.getString("cached_tag", "") ?: ""
+        val cachedBody = preferences.getString("cached_body", "") ?: ""
+        val version = latestTag.ifBlank { cachedTag.ifBlank { BuildConfig.VERSION_NAME } }
+        val body = latestBody.ifBlank {
+            cachedBody.ifBlank {
+                resources.openRawResource(R.raw.changelog).bufferedReader().use { it.readText() }
+            }
+        }
+        openChangelog(version, body)
+    }
+
+    private fun openFromSplash() {
+        val seenVersion = preferences.getString("seen_version", "")
+        if (latestTag.isNotEmpty() && latestBody.isNotBlank() && seenVersion != latestTag &&
+            installedHtmlVersion() == latestTag
+        ) {
+            openChangelog(latestTag, latestBody)
+        } else {
+            launchPuUI()
+        }
+    }
+
+    private fun launchPuUI() {
+        startActivity(Intent(this, PuUIActivity::class.java))
+        finish()
     }
 
     private fun downloadApkAndInstall() {
         val url = apkDownloadUrl ?: return
-        setStatus("Скачиваю новую версию приложения...")
+        if (apkDownloading) return
+        apkDownloading = true
+        apkDownloadFraction = 0f
         lifecycleScope.launch {
             try {
                 val apkFile = withContext(Dispatchers.IO) {
                     val file = File(cacheDir, "puui-update.apk")
-                    downloadToFile(url, file)
+                    downloadToFile(url, file) { percent ->
+                        apkDownloadFraction = percent / 100f
+                        statusText = "Скачиваю обновление приложения: " + percent + "%"
+                    }
                     file
                 }
-                setStatus("Готово, открываю установку...")
+                statusText = "Скачалось. Открываю установку..."
                 if (!packageManager.canRequestPackageInstalls()) {
                     val permissionIntent = Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -205,32 +393,377 @@ class MainActivity : AppCompatActivity() {
                 }
                 startActivity(installIntent)
             } catch (error: Exception) {
-                setStatus("Не удалось скачать обновление приложения.")
-                openButton.visibility = View.VISIBLE
+                statusText = "Не удалось скачать обновление приложения: " + (error.message ?: "ошибка")
+            } finally {
+                apkDownloading = false
+                apkDownloadFraction = null
             }
         }
     }
 
-    private fun openFromSplash() {
-        val release = latestRelease
-        val seenVersion = preferences.getString("seen_version", "")
-        if (release != null && release.body.isNotBlank() && seenVersion != release.tag &&
-            installedHtmlVersion() == release.tag
+    @Composable
+    private fun LoaderBackground(content: @Composable () -> Unit) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF171310), Color(0xFF2A1D16), Color(0xFF0E1116)),
+                    ),
+                ),
         ) {
-            preferences.edit().putString("seen_version", release.tag).apply()
-            val changelogIntent = Intent(this, ChangelogActivity::class.java).apply {
-                putExtra("version", release.tag)
-                putExtra("body", release.body)
-            }
-            startActivity(changelogIntent)
-            finish()
-        } else {
-            launchPuUI()
+            Box(
+                Modifier
+                    .size(340.dp)
+                    .align(Alignment.TopEnd)
+                    .offset(x = 120.dp, y = (-130).dp)
+                    .background(Brush.radialGradient(listOf(Color(0x59D97757), Color.Transparent)), CircleShape),
+            )
+            Box(
+                Modifier
+                    .size(300.dp)
+                    .align(Alignment.BottomStart)
+                    .offset(x = (-110).dp, y = 120.dp)
+                    .background(Brush.radialGradient(listOf(Color(0x404B3470), Color.Transparent)), CircleShape),
+            )
+            content()
         }
     }
 
-    private fun launchPuUI() {
-        startActivity(Intent(this, PuUIActivity::class.java))
-        finish()
+    @Composable
+    private fun GlassCard(
+        modifier: Modifier = Modifier,
+        content: @Composable ColumnScope.() -> Unit,
+    ) {
+        Column(
+            modifier
+                .clip(RoundedCornerShape(28.dp))
+                .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.05f))))
+                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content,
+        )
+    }
+
+    @Composable
+    private fun SplashScreen() {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "TECNO SPARK 20",
+                color = Color.White.copy(alpha = 0.6f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp,
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            GlassCard(Modifier.fillMaxWidth()) {
+                androidx.compose.foundation.Image(
+                    painter = painterResource(R.drawable.logo_pu),
+                    contentDescription = "Логотип PuUI",
+                    modifier = Modifier
+                        .size(124.dp)
+                        .clip(RoundedCornerShape(28.dp)),
+                )
+
+                Spacer(Modifier.height(16.dp))
+                Text("PuUI", color = Cream, fontSize = 42.sp, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    "3D телефон и система PuUI",
+                    color = Color.White.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+
+                Spacer(Modifier.height(14.dp))
+                Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.10f)) {
+                    Text(
+                        "Загрузчик " + BuildConfig.VERSION_NAME + " · PuUI " + installedHtmlVersion(),
+                        Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                        color = Cream,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                Spacer(Modifier.height(20.dp))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
+                Spacer(Modifier.height(18.dp))
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (checking) {
+                        CircularProgressIndicator(
+                            color = Clay,
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                    } else if (downloadFraction != null) {
+                        Icon(Icons.Filled.Download, contentDescription = null, tint = Clay, modifier = Modifier.size(20.dp))
+                    } else {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color(0xFF9BE15D), modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        statusText,
+                        color = Color.White.copy(alpha = 0.88f),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                val fraction = downloadFraction
+                if (fraction != null) {
+                    Spacer(Modifier.height(12.dp))
+                    LinearProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(CircleShape),
+                        color = Clay,
+                        trackColor = Color.White.copy(alpha = 0.12f),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            (fraction * 100).toInt().toString() + "%",
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+
+                Button(
+                    onClick = { openFromSplash() },
+                    enabled = ready && !checking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Clay, contentColor = Cream),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (checking) "Проверяю обновления..." else "Запустить PuUI",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+
+                val updateTag = apkUpdateTag
+                if (updateTag != null) {
+                    Spacer(Modifier.height(14.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Clay.copy(alpha = 0.16f))
+                            .border(1.dp, Clay.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                            .padding(16.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.SystemUpdate, contentDescription = null, tint = Clay)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Доступно обновление загрузчика " + updateTag,
+                                    color = Cream,
+                                    fontWeight = FontWeight.Bold,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    "Сейчас стоит версия " + BuildConfig.VERSION_NAME,
+                                    color = Color.White.copy(alpha = 0.7f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                        }
+                        val apkFraction = apkDownloadFraction
+                        if (apkDownloading && apkFraction != null) {
+                            Spacer(Modifier.height(12.dp))
+                            LinearProgressIndicator(
+                                progress = { apkFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(CircleShape),
+                                color = Clay,
+                                trackColor = Color.White.copy(alpha = 0.12f),
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Скачивается: " + (apkFraction * 100).toInt() + "%",
+                                color = Color.White.copy(alpha = 0.75f),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = { downloadApkAndInstall() },
+                            enabled = !apkDownloading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Cream, contentColor = Color(0xFF2B1B12)),
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(if (apkDownloading) "Скачиваю..." else "Скачать и установить", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = { lifecycleScope.launch { checkForUpdates() } },
+                    enabled = !checking && !apkDownloading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Cream),
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Проверить обновления", fontWeight = FontWeight.SemiBold)
+                }
+
+                TextButton(
+                    onClick = { openChangelogManual() },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Cream),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Что нового", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "Сначала проверяю обновления, запускаю только по кнопке",
+                color = Color.White.copy(alpha = 0.5f),
+                style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+
+    @Composable
+    private fun ChangelogScreen() {
+        BackHandler { screen = Screen.SPLASH }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { screen = Screen.SPLASH }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = Cream)
+                }
+                Spacer(Modifier.width(6.dp))
+                Column {
+                    Text(
+                        "ОБНОВЛЕНИЕ",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                    )
+                    Text(
+                        if (changelogVersion.isNotEmpty()) "Что нового в " + changelogVersion else "Что нового",
+                        color = Cream,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            GlassCard(Modifier.weight(1f).fillMaxWidth()) {
+                if (changelogEntries.isEmpty()) {
+                    Text(
+                        "Описание изменений не добавлено.",
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.align(Alignment.Start),
+                    )
+                } else {
+                    LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                        items(changelogEntries) { entry ->
+                            when (entry) {
+                                is ChangelogEntry.Header -> Text(
+                                    entry.text,
+                                    color = Cream,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
+                                )
+                                is ChangelogEntry.Item -> Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(width = 46.dp, height = 38.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(entry.kind.badgeBackground),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            entry.symbol,
+                                            color = entry.kind.badgeText,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    Text(
+                                        entry.text,
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Button(
+                onClick = { launchPuUI() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Clay, contentColor = Cream),
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Открыть PuUI", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
