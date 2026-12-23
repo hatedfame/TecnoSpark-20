@@ -8,4 +8,9 @@
         <item name="colorOnPrimary">@color/cream</item>
         <item name="colorSecondary">@color/clay_dark</item>
     </style>
+
+    <style name="ShapeAppearance.PuUI.Logo" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">28dp</item>
+    </style>
 </resources>

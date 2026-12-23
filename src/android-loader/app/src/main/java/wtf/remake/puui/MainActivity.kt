@@ -12,7 +12,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -38,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var updateApkButton: MaterialButton
 
     private var apkDownloadUrl: String? = null
+    private var latestRelease: ReleaseInfo? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -50,7 +50,8 @@ class MainActivity : AppCompatActivity() {
         updateApkButton = findViewById(R.id.updateApkButton)
 
         updateVersionText()
-        openButton.setOnClickListener { launchPuUI() }
+        openButton.isEnabled = false
+        openButton.setOnClickListener { openFromSplash() }
         updateApkButton.setOnClickListener { downloadApkAndInstall() }
 
         lifecycleScope.launch { checkForUpdates() }
@@ -155,44 +156,26 @@ class MainActivity : AppCompatActivity() {
                 }
                 preferences.edit().putString("html_version", release.tag).apply()
                 htmlWasDownloaded = true
-                setStatus("Версия " + release.tag + " готова. Открываю...")
-            } else {
-                setStatus("Обновлений нет, версия " + currentHtmlVersion + ". Открываю...")
             }
 
+            latestRelease = release
             updateVersionText()
+            progressBar.visibility = View.INVISIBLE
+            openButton.isEnabled = true
+            openButton.text = "Запустить PuUI"
 
             if (apkDownloadUrl != null) {
-                progressBar.visibility = View.INVISIBLE
-                openButton.visibility = View.VISIBLE
-                setStatus("Нашлась версия " + release.tag + ". Можно обновить приложение или открыть PuUI как есть.")
-                return
-            }
-
-            delay(500)
-
-            val seenVersion = preferences.getString("seen_version", "")
-            val changelogPending = release.body.isNotBlank() && seenVersion != release.tag &&
-                (htmlWasDownloaded || installedHtmlVersion() == release.tag)
-            if (changelogPending) {
-                preferences.edit().putString("seen_version", release.tag).apply()
-                val changelogIntent = Intent(this, ChangelogActivity::class.java).apply {
-                    putExtra("version", release.tag)
-                    putExtra("body", release.body)
-                }
-                startActivity(changelogIntent)
-                finish()
+                setStatus("Нашлась версия " + release.tag + ". Можно обновить приложение или запустить PuUI как есть.")
+            } else if (htmlWasDownloaded) {
+                setStatus("Версия " + release.tag + " готова. Нажимайте запуск.")
             } else {
-                launchPuUI()
+                setStatus("Все обновлено, версия " + installedHtmlVersion() + ". Можно запускать.")
             }
         } catch (error: Exception) {
-            setStatus("Не удалось проверить обновления. Открою установленную версию.")
+            setStatus("Не удалось проверить обновления. Запустится установленная версия.")
             progressBar.visibility = View.INVISIBLE
-            openButton.visibility = View.VISIBLE
-            lifecycleScope.launch {
-                delay(1600)
-                launchPuUI()
-            }
+            openButton.isEnabled = true
+            openButton.text = "Запустить PuUI"
         }
     }
 
@@ -225,6 +208,24 @@ class MainActivity : AppCompatActivity() {
                 setStatus("Не удалось скачать обновление приложения.")
                 openButton.visibility = View.VISIBLE
             }
+        }
+    }
+
+    private fun openFromSplash() {
+        val release = latestRelease
+        val seenVersion = preferences.getString("seen_version", "")
+        if (release != null && release.body.isNotBlank() && seenVersion != release.tag &&
+            installedHtmlVersion() == release.tag
+        ) {
+            preferences.edit().putString("seen_version", release.tag).apply()
+            val changelogIntent = Intent(this, ChangelogActivity::class.java).apply {
+                putExtra("version", release.tag)
+                putExtra("body", release.body)
+            }
+            startActivity(changelogIntent)
+            finish()
+        } else {
+            launchPuUI()
         }
     }
 
