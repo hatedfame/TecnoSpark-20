@@ -259,6 +259,7 @@ window.PuUI = (() => {
       row(build) {
         const row = el('div', 'row', null, root);
         build(createKit(row, appId, redraw));
+        return row;
       },
       toast,
       open: openApp,
@@ -773,12 +774,12 @@ window.PuUI = (() => {
   }
 
   const WALLPAPER_PRESETS = [
-    { id: 'sunset', name: 'Закат', css: 'linear-gradient(165deg, #3b1d5e 0%, #b83a5e 45%, #f2994a 80%, #f7c873 100%)' },
-    { id: 'ocean', name: 'Океан', css: 'linear-gradient(170deg, #062a4d 0%, #0e6ba8 55%, #36c5c0 100%)' },
-    { id: 'mint', name: 'Мята', css: 'linear-gradient(160deg, #074f3c 0%, #12a37a 60%, #a8e6a3 100%)' },
-    { id: 'graphite', name: 'Графит', css: 'linear-gradient(165deg, #111318 0%, #2b3038 55%, #4b5563 100%)' },
-    { id: 'clay', name: 'Глина', css: 'linear-gradient(160deg, #5c2e1f 0%, #d97757 60%, #f2c14e 100%)' },
-    { id: 'night', name: 'Ночь', css: 'radial-gradient(circle at 70% 20%, #33415e 0%, #141a28 45%, #07090f 100%)' },
+    { id: 'sunset', name: 'Закат', hue: 18, css: 'linear-gradient(165deg, #3b1d5e 0%, #b83a5e 45%, #f2994a 80%, #f7c873 100%)' },
+    { id: 'ocean', name: 'Океан', hue: 205, css: 'linear-gradient(170deg, #062a4d 0%, #0e6ba8 55%, #36c5c0 100%)' },
+    { id: 'mint', name: 'Мята', hue: 158, css: 'linear-gradient(160deg, #074f3c 0%, #12a37a 60%, #a8e6a3 100%)' },
+    { id: 'graphite', name: 'Графит', hue: 222, css: 'linear-gradient(165deg, #111318 0%, #2b3038 55%, #4b5563 100%)' },
+    { id: 'clay', name: 'Глина', hue: 16, css: 'linear-gradient(160deg, #5c2e1f 0%, #d97757 60%, #f2c14e 100%)' },
+    { id: 'night', name: 'Ночь', hue: 228, css: 'radial-gradient(circle at 70% 20%, #33415e 0%, #141a28 45%, #07090f 100%)' },
   ];
 
   function wallpaperImageSrc(choice) {
@@ -801,6 +802,17 @@ window.PuUI = (() => {
       }
     }
     updateWallpaperPickerSelection();
+
+    const savedTheme = load('theme2', { h: -1, dark: true });
+    if (savedTheme.h < 0) {
+      if (choice.kind === 'gradient') {
+        if (choice.hue != null) wallHue = choice.hue;
+        theme(-1, savedTheme.dark);
+      } else {
+        const src = wallpaperImageSrc(choice);
+        if (src) detectWallpaperHue(src);
+      }
+    }
   }
 
   function updateWallpaperPickerSelection() {
@@ -918,7 +930,7 @@ window.PuUI = (() => {
       const check = el('span', 'wallpaper-check', null, option);
       icon('check', check);
       option.onclick = () => {
-        applyWallpaperChoice({ kind: 'gradient', id: preset.id, css: preset.css });
+        applyWallpaperChoice({ kind: 'gradient', id: preset.id, hue: preset.hue, css: preset.css });
         closeWallpaperPicker();
         toast('Обои: ' + preset.name);
       };
@@ -987,15 +999,23 @@ window.PuUI = (() => {
   }
 
   function widgetSizeClassForHeight(heightPx) {
-    if (heightPx < 86) return 'widget-size-s';
-    if (heightPx < 150) return 'widget-size-m';
+    if (heightPx < 110) return 'widget-size-s';
+    if (heightPx < 170) return 'widget-size-m';
     return 'widget-size-l';
   }
 
-  function updateWidgetSizeClass(widgetEl) {
+  function updateWidgetSizeClass(widgetEl, instance) {
     widgetEl.classList.remove('widget-size-s', 'widget-size-m', 'widget-size-l');
-    widgetEl.classList.add(widgetSizeClassForHeight(widgetEl.clientHeight || 100));
-    widgetEl.classList.toggle('widget-narrow', (widgetEl.clientWidth || 999) < 190);
+    let sizeClass;
+    if (instance && instance.rowSpan != null) {
+      sizeClass = instance.rowSpan <= 1 ? 'widget-size-s' : instance.rowSpan === 2 ? 'widget-size-m' : 'widget-size-l';
+    } else {
+      sizeClass = widgetSizeClassForHeight(widgetEl.clientHeight || 100);
+    }
+    widgetEl.classList.add(sizeClass);
+    const width = widgetEl.clientWidth || 999;
+    widgetEl.classList.toggle('widget-narrow', width < 190);
+    widgetEl.classList.toggle('widget-tiny', width < 120);
   }
 
   function buildClockWidgetContent(parent) {
@@ -1233,7 +1253,7 @@ window.PuUI = (() => {
       }
       const { cell } = gridMetrics();
       applyWidgetBox(widgetEl, instance, cell);
-      updateWidgetSizeClass(widgetEl);
+      updateWidgetSizeClass(widgetEl, instance);
     });
 
     const finishDrag = () => {
@@ -1256,7 +1276,7 @@ window.PuUI = (() => {
       widgetEl.dataset.instanceId = instance.instanceId;
       applyWidgetBox(widgetEl, instance, cell);
       attachWidgetInteractions(widgetEl, instance);
-      updateWidgetSizeClass(widgetEl);
+      updateWidgetSizeClass(widgetEl, instance);
       renderWidgetContent(instance.type, widgetEl);
     });
     updateBatteryWidgets();
@@ -1451,6 +1471,35 @@ window.PuUI = (() => {
         { transform: 'none', opacity: 1, borderRadius: '0px' },
       ], { duration: 420, easing: 'cubic-bezier(.05,.7,.1,1)' });
     }
+  }
+
+  function handleBack() {
+    if (wallpaperPickerEl && wallpaperPickerEl.classList.contains('open')) {
+      closeWallpaperPicker();
+      return true;
+    }
+    if (widgetPickerEl && widgetPickerEl.classList.contains('open')) {
+      closeWidgetPicker();
+      return true;
+    }
+    if (shadeOpen) {
+      setShadeOpen(false);
+      return true;
+    }
+    if (drawerOpen) {
+      closeAppDrawer();
+      return true;
+    }
+    if (homeEditMode) {
+      setHomeEditMode(false);
+      return true;
+    }
+    if (screenState === 'on' && currentAppId) {
+      const app = apps[currentAppId];
+      openApp(app && app.parent ? app.parent : null);
+      return true;
+    }
+    return false;
   }
 
   const introSlides = [
@@ -1858,6 +1907,7 @@ window.PuUI = (() => {
       widgets[definition.id] = definition;
     },
     open: openApp,
+    handleBack,
     toast,
     theme,
     draw: renderCurrent,

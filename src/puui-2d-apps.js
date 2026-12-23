@@ -759,6 +759,7 @@ PuUI.app({
   id: 'themes',
   name: 'Тема',
   icon: 'palette',
+  parent: 'settings',
   render(ui) {
     const savedTheme = PuUI.load('theme2', { h: -1, dark: true });
     ui.card((card) => {
@@ -768,7 +769,7 @@ PuUI.app({
         document.getElementById('scr2').style.filter = 'brightness(' + value + '%)';
       });
       card.text('Цвет акцента');
-      card.row((row) => {
+      const presetRow = card.row((row) => {
         [['Из обоев', -1], ['Мята', 160], ['Океан', 210], ['Песок', 38], ['Олива', 85]].forEach(([label, hue]) => {
           row.button(label, () => {
             PuUI.theme(hue, savedTheme.dark);
@@ -776,6 +777,7 @@ PuUI.app({
           }, hue !== savedTheme.h);
         });
       });
+      presetRow.classList.add('preset-row');
       card.toggle('Темная тема', savedTheme.dark, (dark) => {
         savedTheme.dark = dark;
         PuUI.theme(savedTheme.h, dark);
