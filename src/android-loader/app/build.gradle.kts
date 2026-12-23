@@ -12,8 +12,8 @@ android {
         applicationId = "wtf.remake.puui"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "1.0.2"
+        versionCode = 5
+        versionName = "1.0.3"
         buildConfigField("String", "GITHUB_REPO", "\"hatedfame/TecnoSpark-20\"")
     }
 

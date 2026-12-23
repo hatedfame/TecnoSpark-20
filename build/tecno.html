@@ -409,6 +409,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
+  white-space: nowrap;
   padding: 13px 20px;
   border-radius: 999px;
   background: var(--pri);
@@ -2788,6 +2789,110 @@
   padding: 3px 0;
 }
 
+.widget-clock-time,
+.widget-battery-percent {
+  white-space: nowrap;
+}
+
+.home-widget.tiny {
+  padding: 10px;
+  border-radius: 20px;
+}
+
+.home-widget.tiny .widget-clock-time {
+  font-size: 26px;
+}
+
+.home-widget.tiny.widget-size-l .widget-clock-time {
+  font-size: 32px;
+}
+
+.home-widget.tiny .widget-clock-date,
+.home-widget.tiny .widget-clock-greeting,
+.home-widget.tiny .widget-calendar-today-text {
+  display: none;
+}
+
+.home-widget.narrow .widget-calendar-date-text,
+.home-widget.narrow .widget-calendar-today-text {
+  display: none;
+}
+
+.home-widget.narrow .widget-calendar-title {
+  font-size: 14px;
+}
+
+.home-widget.narrow .widget-calendar-head {
+  margin-bottom: 4px;
+}
+
+.home-widget.tiny .widget-battery-percent {
+  font-size: 22px;
+}
+
+.home-widget.tiny.widget-size-l .widget-battery-percent {
+  font-size: 28px;
+}
+
+.home-widget.tiny .widget-detail {
+  font-size: 11px;
+}
+
+.home-widget.tiny .widget-memory-title {
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.home-widget.tiny .widget-memory-line {
+  font-size: 11px;
+}
+
+.home-widget.tiny .widget-bar {
+  height: 6px;
+}
+
+.home-widget.tiny .widget-calendar-title {
+  font-size: 13px;
+}
+
+.home-widget.tiny .widget-calendar-day-wrap {
+  gap: 8px;
+}
+
+.home-widget.tiny .widget-calendar-date-text {
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.25;
+}
+
+.home-widget.tiny .widget-calendar-day-num {
+  font-size: 34px;
+}
+
+.home-widget.tiny .widget-calendar-grid {
+  font-size: 9px;
+}
+
+.home-widget.tiny .widget-calendar-grid .day-cell {
+  padding: 2px 0;
+}
+
+.home-widget.tiny .widget-calendar-week .day-cell {
+  padding: 3px 0;
+  font-size: 11px;
+}
+
+.preset-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.preset-row > .btn {
+  padding: 11px 6px;
+  font-size: 13px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   #os button,
   #app-drawer,
@@ -4027,6 +4132,7 @@ window.PuUI = (() => {
       row(build) {
         const row = el('div', 'row', null, root);
         build(createKit(row, appId, redraw));
+        return row;
       },
       toast,
       open: openApp,
@@ -4541,12 +4647,12 @@ window.PuUI = (() => {
   }
 
   const WALLPAPER_PRESETS = [
-    { id: 'sunset', name: 'Закат', css: 'linear-gradient(165deg, #3b1d5e 0%, #b83a5e 45%, #f2994a 80%, #f7c873 100%)' },
-    { id: 'ocean', name: 'Океан', css: 'linear-gradient(170deg, #062a4d 0%, #0e6ba8 55%, #36c5c0 100%)' },
-    { id: 'mint', name: 'Мята', css: 'linear-gradient(160deg, #074f3c 0%, #12a37a 60%, #a8e6a3 100%)' },
-    { id: 'graphite', name: 'Графит', css: 'linear-gradient(165deg, #111318 0%, #2b3038 55%, #4b5563 100%)' },
-    { id: 'clay', name: 'Глина', css: 'linear-gradient(160deg, #5c2e1f 0%, #d97757 60%, #f2c14e 100%)' },
-    { id: 'night', name: 'Ночь', css: 'radial-gradient(circle at 70% 20%, #33415e 0%, #141a28 45%, #07090f 100%)' },
+    { id: 'sunset', name: 'Закат', hue: 18, css: 'linear-gradient(165deg, #3b1d5e 0%, #b83a5e 45%, #f2994a 80%, #f7c873 100%)' },
+    { id: 'ocean', name: 'Океан', hue: 205, css: 'linear-gradient(170deg, #062a4d 0%, #0e6ba8 55%, #36c5c0 100%)' },
+    { id: 'mint', name: 'Мята', hue: 158, css: 'linear-gradient(160deg, #074f3c 0%, #12a37a 60%, #a8e6a3 100%)' },
+    { id: 'graphite', name: 'Графит', hue: 222, css: 'linear-gradient(165deg, #111318 0%, #2b3038 55%, #4b5563 100%)' },
+    { id: 'clay', name: 'Глина', hue: 16, css: 'linear-gradient(160deg, #5c2e1f 0%, #d97757 60%, #f2c14e 100%)' },
+    { id: 'night', name: 'Ночь', hue: 228, css: 'radial-gradient(circle at 70% 20%, #33415e 0%, #141a28 45%, #07090f 100%)' },
   ];
 
   function wallpaperImageSrc(choice) {
@@ -4569,6 +4675,17 @@ window.PuUI = (() => {
       }
     }
     updateWallpaperPickerSelection();
+
+    const savedTheme = load('theme2', { h: -1, dark: true });
+    if (savedTheme.h < 0) {
+      if (choice.kind === 'gradient') {
+        if (choice.hue != null) wallHue = choice.hue;
+        theme(-1, savedTheme.dark);
+      } else {
+        const src = wallpaperImageSrc(choice);
+        if (src) detectWallpaperHue(src);
+      }
+    }
   }
 
   function updateWallpaperPickerSelection() {
@@ -4686,7 +4803,7 @@ window.PuUI = (() => {
       const check = el('span', 'wallpaper-check', null, option);
       icon('check', check);
       option.onclick = () => {
-        applyWallpaperChoice({ kind: 'gradient', id: preset.id, css: preset.css });
+        applyWallpaperChoice({ kind: 'gradient', id: preset.id, hue: preset.hue, css: preset.css });
         closeWallpaperPicker();
         toast('Обои: ' + preset.name);
       };
@@ -4755,15 +4872,23 @@ window.PuUI = (() => {
   }
 
   function widgetSizeClassForHeight(heightPx) {
-    if (heightPx < 86) return 'widget-size-s';
-    if (heightPx < 150) return 'widget-size-m';
+    if (heightPx < 110) return 'widget-size-s';
+    if (heightPx < 170) return 'widget-size-m';
     return 'widget-size-l';
   }
 
-  function updateWidgetSizeClass(widgetEl) {
+  function updateWidgetSizeClass(widgetEl, instance) {
     widgetEl.classList.remove('widget-size-s', 'widget-size-m', 'widget-size-l');
-    widgetEl.classList.add(widgetSizeClassForHeight(widgetEl.clientHeight || 100));
-    widgetEl.classList.toggle('widget-narrow', (widgetEl.clientWidth || 999) < 190);
+    let sizeClass;
+    if (instance && instance.rowSpan != null) {
+      sizeClass = instance.rowSpan <= 1 ? 'widget-size-s' : instance.rowSpan === 2 ? 'widget-size-m' : 'widget-size-l';
+    } else {
+      sizeClass = widgetSizeClassForHeight(widgetEl.clientHeight || 100);
+    }
+    widgetEl.classList.add(sizeClass);
+    const width = widgetEl.clientWidth || 999;
+    widgetEl.classList.toggle('widget-narrow', width < 190);
+    widgetEl.classList.toggle('widget-tiny', width < 120);
   }
 
   function buildClockWidgetContent(parent) {
@@ -5001,7 +5126,7 @@ window.PuUI = (() => {
       }
       const { cell } = gridMetrics();
       applyWidgetBox(widgetEl, instance, cell);
-      updateWidgetSizeClass(widgetEl);
+      updateWidgetSizeClass(widgetEl, instance);
     });
 
     const finishDrag = () => {
@@ -5024,7 +5149,7 @@ window.PuUI = (() => {
       widgetEl.dataset.instanceId = instance.instanceId;
       applyWidgetBox(widgetEl, instance, cell);
       attachWidgetInteractions(widgetEl, instance);
-      updateWidgetSizeClass(widgetEl);
+      updateWidgetSizeClass(widgetEl, instance);
       renderWidgetContent(instance.type, widgetEl);
     });
     updateBatteryWidgets();
@@ -5219,6 +5344,35 @@ window.PuUI = (() => {
         { transform: 'none', opacity: 1, borderRadius: '0px' },
       ], { duration: 420, easing: 'cubic-bezier(.05,.7,.1,1)' });
     }
+  }
+
+  function handleBack() {
+    if (wallpaperPickerEl && wallpaperPickerEl.classList.contains('open')) {
+      closeWallpaperPicker();
+      return true;
+    }
+    if (widgetPickerEl && widgetPickerEl.classList.contains('open')) {
+      closeWidgetPicker();
+      return true;
+    }
+    if (shadeOpen) {
+      setShadeOpen(false);
+      return true;
+    }
+    if (drawerOpen) {
+      closeAppDrawer();
+      return true;
+    }
+    if (homeEditMode) {
+      setHomeEditMode(false);
+      return true;
+    }
+    if (screenState === 'on' && currentAppId) {
+      const app = apps[currentAppId];
+      openApp(app && app.parent ? app.parent : null);
+      return true;
+    }
+    return false;
   }
 
   const introSlides = [
@@ -5626,6 +5780,7 @@ window.PuUI = (() => {
       widgets[definition.id] = definition;
     },
     open: openApp,
+    handleBack,
     toast,
     theme,
     draw: renderCurrent,
@@ -6400,6 +6555,7 @@ PuUI.app({
   id: 'themes',
   name: 'Тема',
   icon: 'palette',
+  parent: 'settings',
   render(ui) {
     const savedTheme = PuUI.load('theme2', { h: -1, dark: true });
     ui.card((card) => {
@@ -6409,7 +6565,7 @@ PuUI.app({
         document.getElementById('scr2').style.filter = 'brightness(' + value + '%)';
       });
       card.text('Цвет акцента');
-      card.row((row) => {
+      const presetRow = card.row((row) => {
         [['Из обоев', -1], ['Мята', 160], ['Океан', 210], ['Песок', 38], ['Олива', 85]].forEach(([label, hue]) => {
           row.button(label, () => {
             PuUI.theme(hue, savedTheme.dark);
@@ -6417,6 +6573,7 @@ PuUI.app({
           }, hue !== savedTheme.h);
         });
       });
+      presetRow.classList.add('preset-row');
       card.toggle('Темная тема', savedTheme.dark, (dark) => {
         savedTheme.dark = dark;
         PuUI.theme(savedTheme.h, dark);
