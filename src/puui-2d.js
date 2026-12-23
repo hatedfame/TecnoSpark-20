@@ -707,10 +707,6 @@ window.PuUI = (() => {
     return Math.min(max, Math.max(min, value));
   }
 
-  function roundFraction(value) {
-    return Math.round(value * 10000) / 10000;
-  }
-
   const WALLPAPER_PRESETS = [
     { id: 'sunset', name: 'Закат', css: 'linear-gradient(165deg, #3b1d5e 0%, #b83a5e 45%, #f2994a 80%, #f7c873 100%)' },
     { id: 'ocean', name: 'Океан', css: 'linear-gradient(170deg, #062a4d 0%, #0e6ba8 55%, #36c5c0 100%)' },
@@ -867,25 +863,54 @@ window.PuUI = (() => {
   }
 
   const WIDGET_TYPES = [
-    { type: 'clock', name: 'Часы', description: 'Время, дата и приветствие', sizeLabel: 'Маленький и большой', w: 0.93, h: 0.26 },
-    { type: 'battery', name: 'Батарея', description: 'Процент заряда, состояние и кольцо прогресса', sizeLabel: 'Маленький и большой', w: 0.93, h: 0.22 },
-    { type: 'memory', name: 'Память', description: 'Оперативная память и хранилище устройства', sizeLabel: 'Маленький и большой', w: 0.93, h: 0.24 },
-    { type: 'calendar', name: 'Календарь', description: 'Сегодня, неделя или месяц целиком', sizeLabel: 'Маленький и большой', w: 0.93, h: 0.3 },
+    { type: 'clock', name: 'Часы', description: 'Время, дата и приветствие', sizeLabel: '4 x 2', colSpan: 4, rowSpan: 2 },
+    { type: 'battery', name: 'Батарея', description: 'Процент заряда, состояние и кольцо прогресса', sizeLabel: '4 x 2', colSpan: 4, rowSpan: 2 },
+    { type: 'memory', name: 'Память', description: 'Оперативная память и хранилище устройства', sizeLabel: '4 x 2', colSpan: 4, rowSpan: 2 },
+    { type: 'calendar', name: 'Календарь', description: 'Сегодня, неделя или месяц целиком', sizeLabel: '4 x 3', colSpan: 4, rowSpan: 3 },
   ];
 
   function defaultHomeWidgets() {
-    return [{ instanceId: 'clock-default', type: 'clock', x: 0.035, y: 0.02, w: 0.93, h: 0.26 }];
+    return [{ instanceId: 'clock-default', type: 'clock', col: 0, row: 0, colSpan: 4, rowSpan: 2 }];
+  }
+
+  function normalizeWidget(item) {
+    if (item.colSpan != null) {
+      return {
+        instanceId: item.instanceId,
+        type: item.type,
+        col: clampNumber(Math.round(item.col || 0), 0, 3),
+        row: Math.max(0, Math.round(item.row || 0)),
+        colSpan: clampNumber(Math.round(item.colSpan || 4), 1, 4),
+        rowSpan: clampNumber(Math.round(item.rowSpan || 2), 1, 6),
+      };
+    }
+    return {
+      instanceId: item.instanceId,
+      type: item.type,
+      col: clampNumber(Math.round((item.x || 0) * 4), 0, 3),
+      row: Math.max(0, Math.round((item.y || 0) * 6)),
+      colSpan: clampNumber(Math.round((item.w || 1) * 4), 1, 4),
+      rowSpan: clampNumber(Math.round((item.h || 0.3) * 6), 1, 6),
+    };
   }
 
   function loadHomeWidgets() {
     const saved = load('homeWidgets', null);
-    return Array.isArray(saved) ? saved : defaultHomeWidgets();
+    return Array.isArray(saved) ? saved.map(normalizeWidget) : defaultHomeWidgets();
   }
 
   let homeWidgets = loadHomeWidgets();
 
   function saveHomeWidgets() {
     save('homeWidgets', homeWidgets);
+  }
+
+  function gridMetrics() {
+    const cell = homeCanvasEl && homeCanvasEl.clientWidth ? homeCanvasEl.clientWidth / 4 : 90;
+    const rows = homeCanvasEl && homeCanvasEl.clientHeight
+      ? Math.max(1, Math.floor(homeCanvasEl.clientHeight / cell))
+      : 6;
+    return { cell, rows };
   }
 
   function widgetSizeClassForHeight(heightPx) {
@@ -1111,12 +1136,15 @@ window.PuUI = (() => {
       if (!homeEditMode) return;
       if (event.target.closest('.widget-delete')) return;
       const isResize = !!event.target.closest('.widget-resize');
+      const metrics = gridMetrics();
+      const scale = screenEl.clientWidth ? screenEl.getBoundingClientRect().width / screenEl.clientWidth : 1;
       drag = {
         mode: isResize ? 'resize' : 'move',
         startX: event.clientX,
         startY: event.clientY,
-        start: { x: instance.x, y: instance.y, w: instance.w, h: instance.h },
-        canvasRect: homeCanvasEl.getBoundingClientRect(),
+        start: { col: instance.col, row: instance.row, colSpan: instance.colSpan, rowSpan: instance.rowSpan },
+        cell: metrics.cell * scale,
+        rows: metrics.rows,
       };
       widgetEl.setPointerCapture(event.pointerId);
       if (!isResize) widgetEl.classList.add('dragging');
@@ -1125,21 +1153,20 @@ window.PuUI = (() => {
 
     widgetEl.addEventListener('pointermove', (event) => {
       if (!drag) return;
-      const dx = (event.clientX - drag.startX) / drag.canvasRect.width;
-      const dy = (event.clientY - drag.startY) / drag.canvasRect.height;
+      const dxCells = (event.clientX - drag.startX) / drag.cell;
+      const dyCells = (event.clientY - drag.startY) / drag.cell;
       if (drag.mode === 'move') {
-        instance.x = roundFraction(clampNumber(drag.start.x + dx, 0, 1 - instance.w));
-        instance.y = roundFraction(clampNumber(drag.start.y + dy, 0, 1 - instance.h));
+        instance.col = clampNumber(Math.round(drag.start.col + dxCells), 0, 4 - instance.colSpan);
+        instance.row = clampNumber(Math.round(drag.start.row + dyCells), 0, Math.max(0, drag.rows - instance.rowSpan));
       } else {
-        instance.w = roundFraction(clampNumber(drag.start.w + dx, 0.3, 0.97));
-        instance.h = roundFraction(clampNumber(drag.start.h + dy, 0.15, 0.92));
-        instance.x = roundFraction(clampNumber(instance.x, 0, 1 - instance.w));
-        instance.y = roundFraction(clampNumber(instance.y, 0, 1 - instance.h));
+        instance.colSpan = clampNumber(Math.round(drag.start.colSpan + dxCells), 1, 4 - instance.col);
+        instance.rowSpan = clampNumber(Math.round(drag.start.rowSpan + dyCells), 1, Math.max(1, drag.rows - instance.row));
       }
-      widgetEl.style.left = (instance.x * 100) + '%';
-      widgetEl.style.top = (instance.y * 100) + '%';
-      widgetEl.style.width = (instance.w * 100) + '%';
-      widgetEl.style.height = (instance.h * 100) + '%';
+      const { cell } = gridMetrics();
+      widgetEl.style.left = (instance.col * cell) + 'px';
+      widgetEl.style.top = (instance.row * cell) + 'px';
+      widgetEl.style.width = (instance.colSpan * cell) + 'px';
+      widgetEl.style.height = (instance.rowSpan * cell) + 'px';
       updateWidgetSizeClass(widgetEl);
     });
 
@@ -1157,13 +1184,14 @@ window.PuUI = (() => {
   function renderHomeWidgets() {
     if (!homeCanvasEl) return;
     homeCanvasEl.replaceChildren();
+    const { cell } = gridMetrics();
     homeWidgets.forEach((instance) => {
       const widgetEl = el('div', 'home-widget is-' + instance.type, null, homeCanvasEl);
       widgetEl.dataset.instanceId = instance.instanceId;
-      widgetEl.style.left = (instance.x * 100) + '%';
-      widgetEl.style.top = (instance.y * 100) + '%';
-      widgetEl.style.width = (instance.w * 100) + '%';
-      widgetEl.style.height = (instance.h * 100) + '%';
+      widgetEl.style.left = (instance.col * cell) + 'px';
+      widgetEl.style.top = (instance.row * cell) + 'px';
+      widgetEl.style.width = (instance.colSpan * cell) + 'px';
+      widgetEl.style.height = (instance.rowSpan * cell) + 'px';
       attachWidgetInteractions(widgetEl, instance);
       updateWidgetSizeClass(widgetEl);
       renderWidgetContent(instance.type, widgetEl);
@@ -1172,17 +1200,31 @@ window.PuUI = (() => {
     updateMemoryWidgets();
   }
 
+  window.addEventListener('resize', () => {
+    if (homeCanvasEl && screenState === 'on' && !currentAppId) renderHomeWidgets();
+  });
+
   function addWidget(type) {
     const definition = WIDGET_TYPES.find((item) => item.type === type);
     if (!definition) return;
-    const belowY = homeWidgets.reduce((max, item) => Math.max(max, item.y + item.h), 0) + 0.03;
+    const { rows } = gridMetrics();
+    let placed = null;
+    for (let row = 0; row <= rows - definition.rowSpan && !placed; row++) {
+      for (let col = 0; col <= 4 - definition.colSpan; col++) {
+        const overlaps = homeWidgets.some((item) =>
+          col < item.col + item.colSpan && col + definition.colSpan > item.col &&
+          row < item.row + item.rowSpan && row + definition.rowSpan > item.row);
+        if (!overlaps) placed = { col, row };
+      }
+    }
+    if (!placed) placed = { col: 0, row: 0 };
     homeWidgets.push({
       instanceId: 'widget-' + Date.now() + '-' + Math.round(Math.random() * 100000),
       type,
-      x: 0.035,
-      y: belowY + definition.h > 0.97 ? 0.02 : roundFraction(belowY),
-      w: definition.w,
-      h: definition.h,
+      col: placed.col,
+      row: placed.row,
+      colSpan: definition.colSpan,
+      rowSpan: definition.rowSpan,
     });
     saveHomeWidgets();
     renderHomeWidgets();
