@@ -2761,6 +2761,77 @@
   font-size: 22px;
 }
 
+.home-widget.narrow {
+  padding: 12px;
+}
+
+.home-widget.narrow .widget-clock-time {
+  font-size: 32px;
+}
+
+.home-widget.narrow.widget-size-l .widget-clock-time {
+  font-size: 40px;
+}
+
+.home-widget.narrow .widget-ring {
+  display: none;
+}
+
+.home-widget.narrow .widget-battery-row {
+  gap: 10px;
+}
+
+.home-widget.narrow .widget-battery-percent {
+  font-size: 28px;
+}
+
+.home-widget.narrow.widget-size-l .widget-battery-percent {
+  font-size: 34px;
+}
+
+.widget-memory-line span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-memory-line span:last-child {
+  white-space: nowrap;
+}
+
+.home-widget.narrow .widget-memory-line span:first-child {
+  display: none;
+}
+
+.widget-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-calendar-head {
+  min-width: 0;
+}
+
+.widget-calendar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.widget-calendar-today-text {
+  flex: none;
+}
+
+.home-widget.narrow .widget-calendar-grid {
+  font-size: 10px;
+}
+
+.home-widget.narrow .widget-calendar-grid .day-cell {
+  padding: 3px 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   #os button,
   #app-drawer,

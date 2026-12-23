@@ -922,6 +922,7 @@ window.PuUI = (() => {
   function updateWidgetSizeClass(widgetEl) {
     widgetEl.classList.remove('widget-size-s', 'widget-size-m', 'widget-size-l');
     widgetEl.classList.add(widgetSizeClassForHeight(widgetEl.clientHeight || 100));
+    widgetEl.classList.toggle('widget-narrow', (widgetEl.clientWidth || 999) < 190);
   }
 
   function buildClockWidgetContent(parent) {
@@ -1079,16 +1080,11 @@ window.PuUI = (() => {
         storageTotalBytes: 256e9,
         storageUsedBytes: 104e9,
       };
-      try {
-        if (navigator.deviceMemory) info.ramText = navigator.deviceMemory + ' ГБ';
-        if (navigator.storage && navigator.storage.estimate) {
-          const estimate = await navigator.storage.estimate();
-          if (estimate.quota > 1e9 && estimate.quota < 4e12) {
-            info.storageTotalBytes = estimate.quota;
-            info.storageUsedBytes = estimate.usage || 0;
-          }
-        }
-      } catch (error) {}
+      if (navigator.deviceMemory) {
+        info.ramText = navigator.deviceMemory >= 1
+          ? navigator.deviceMemory + ' ГБ'
+          : Math.round(navigator.deviceMemory * 1024) + ' МБ';
+      }
       return info;
     })();
     return memoryInfoPromise;
@@ -1266,7 +1262,7 @@ window.PuUI = (() => {
       const option = el('button', 'widget-option', null, list);
       option.type = 'button';
       const previewBox = el('span', 'widget-option-preview', null, option);
-      const preview = el('div', 'home-widget is-' + definition.type + ' widget-size-m', null, previewBox);
+      const preview = el('div', 'home-widget is-' + definition.type + ' widget-size-s widget-narrow', null, previewBox);
       renderWidgetContent(definition.type, preview);
       const textBox = el('span', 'widget-option-text', null, option);
       el('span', 'widget-option-name', definition.name, textBox);
