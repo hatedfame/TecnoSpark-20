@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -406,44 +406,10 @@ class MainActivity : ComponentActivity() {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF171310), Color(0xFF2A1D16), Color(0xFF0E1116)),
-                    ),
-                ),
+                .background(Color(0xFF141110)),
         ) {
-            Box(
-                Modifier
-                    .size(340.dp)
-                    .align(Alignment.TopEnd)
-                    .offset(x = 120.dp, y = (-130).dp)
-                    .background(Brush.radialGradient(listOf(Color(0x59D97757), Color.Transparent)), CircleShape),
-            )
-            Box(
-                Modifier
-                    .size(300.dp)
-                    .align(Alignment.BottomStart)
-                    .offset(x = (-110).dp, y = 120.dp)
-                    .background(Brush.radialGradient(listOf(Color(0x404B3470), Color.Transparent)), CircleShape),
-            )
             content()
         }
-    }
-
-    @Composable
-    private fun GlassCard(
-        modifier: Modifier = Modifier,
-        content: @Composable ColumnScope.() -> Unit,
-    ) {
-        Column(
-            modifier
-                .clip(RoundedCornerShape(28.dp))
-                .background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.05f))))
-                .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            content = content,
-        )
     }
 
     @Composable
@@ -465,17 +431,17 @@ class MainActivity : ComponentActivity() {
 
             Spacer(Modifier.height(18.dp))
 
-            GlassCard(Modifier.fillMaxWidth()) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 androidx.compose.foundation.Image(
                     painter = painterResource(R.drawable.logo_pu),
                     contentDescription = "Логотип PuUI",
                     modifier = Modifier
-                        .size(124.dp)
-                        .clip(RoundedCornerShape(28.dp)),
+                        .size(92.dp)
+                        .clip(RoundedCornerShape(24.dp)),
                 )
 
                 Spacer(Modifier.height(16.dp))
-                Text("PuUI", color = Cream, fontSize = 42.sp, fontWeight = FontWeight.ExtraBold)
+                Text("PuUI", color = Cream, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
                     "3D телефон и система PuUI",
                     color = Color.White.copy(alpha = 0.75f),
@@ -547,7 +513,7 @@ class MainActivity : ComponentActivity() {
                     enabled = ready && !checking,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(58.dp),
+                        .height(52.dp),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Clay, contentColor = Cream),
                 ) {
@@ -567,8 +533,7 @@ class MainActivity : ComponentActivity() {
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(20.dp))
-                            .background(Clay.copy(alpha = 0.16f))
-                            .border(1.dp, Clay.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                            .background(Color(0xFF26201B))
                             .padding(16.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -626,28 +591,35 @@ class MainActivity : ComponentActivity() {
 
                 Spacer(Modifier.height(10.dp))
 
-                OutlinedButton(
-                    onClick = { lifecycleScope.launch { checkForUpdates() } },
-                    enabled = !checking && !apkDownloading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Cream),
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Проверить обновления", fontWeight = FontWeight.SemiBold)
-                }
+                    OutlinedButton(
+                        onClick = { lifecycleScope.launch { checkForUpdates() } },
+                        enabled = !checking && !apkDownloading,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Cream),
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Проверить обновления", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
 
-                TextButton(
-                    onClick = { openChangelogManual() },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.textButtonColors(contentColor = Cream),
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Что нового", fontWeight = FontWeight.SemiBold)
+                    TextButton(
+                        onClick = { openChangelogManual() },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = Cream),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.List, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Что нового", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
                 }
             }
 
@@ -685,15 +657,20 @@ class MainActivity : ComponentActivity() {
                     Text(
                         if (changelogVersion.isNotEmpty()) "Что нового в " + changelogVersion else "Что нового",
                         color = Cream,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "[+] добавлено   [-] убрано   [/] изменено   [~] прочее",
+                        color = Color.White.copy(alpha = 0.5f),
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
 
             Spacer(Modifier.height(18.dp))
 
-            GlassCard(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.weight(1f).fillMaxWidth()) {
                 if (changelogEntries.isEmpty()) {
                     Text(
                         "Описание изменений не добавлено.",
@@ -703,7 +680,7 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                        items(changelogEntries) { entry ->
+                        itemsIndexed(changelogEntries) { index, entry ->
                             when (entry) {
                                 is ChangelogEntry.Header -> Text(
                                     entry.text,
@@ -712,37 +689,30 @@ class MainActivity : ComponentActivity() {
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(top = 14.dp, bottom = 8.dp),
                                 )
-                                is ChangelogEntry.Item -> Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 10.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(
+                                is ChangelogEntry.Item -> Column {
+                                    Row(
                                         Modifier
-                                            .size(width = 46.dp, height = 38.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(entry.kind.badgeBackground),
-                                        contentAlignment = Alignment.Center,
+                                            .fillMaxWidth()
+                                            .padding(vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        Box(
+                                            Modifier
+                                                .size(10.dp)
+                                                .clip(RoundedCornerShape(3.dp))
+                                                .background(entry.kind.badgeBackground),
+                                        )
+                                        Spacer(Modifier.width(12.dp))
                                         Text(
-                                            entry.symbol,
-                                            color = entry.kind.badgeText,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            entry.text,
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            modifier = Modifier.weight(1f),
                                         )
                                     }
-                                    Spacer(Modifier.width(12.dp))
-                                    Text(
-                                        entry.text,
-                                        color = Color.White.copy(alpha = 0.94f),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    if (index < changelogEntries.lastIndex) {
+                                        HorizontalDivider(color = Color.White.copy(alpha = 0.07f))
+                                    }
                                 }
                             }
                         }
@@ -756,7 +726,7 @@ class MainActivity : ComponentActivity() {
                 onClick = { launchPuUI() },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(58.dp),
+                    .height(52.dp),
                 shape = RoundedCornerShape(20.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Clay, contentColor = Cream),
             ) {
