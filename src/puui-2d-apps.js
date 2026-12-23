@@ -97,7 +97,7 @@ PuUI.app({
         persist();
         ghostButton.classList.toggle('active', state.incognito);
         ui.toast(state.incognito
-          ? 'Инкогнито: чат не попадёт в историю и память (симуляция)'
+          ? 'Инкогнито: чат не попадет в историю и память (симуляция)'
           : 'Инкогнито выключен');
       });
       ghostButton.innerHTML = ghostSvg();
@@ -160,7 +160,7 @@ PuUI.app({
         } else {
           state.chats.unshift({ id: String(Date.now()), title: text.slice(0, 48), preview: '' });
           persist();
-          ui.toast('Чат сохранён в список (симуляция)');
+          ui.toast('Чат сохранен в список (симуляция)');
         }
         input.value = '';
         updateComposerState();
@@ -172,7 +172,7 @@ PuUI.app({
       };
       sendButton.onclick = sendMessage;
 
-      ui.el('div', 'claude-disclaimer', 'Claude — ИИ и может ошибаться', composerWrap);
+      ui.el('div', 'claude-disclaimer', 'Claude - ИИ и может ошибаться', composerWrap);
     }
 
     function showSidebar() {
@@ -295,7 +295,7 @@ PuUI.app({
       upgradeButton.onclick = () => ui.toast('Переход на Claude Pro (симуляция)');
 
       [
-        ['person', 'Учётная запись', 'account'],
+        ['person', 'Учетная запись', 'account'],
         ['credit_card', 'Платежи', 'payments'],
         ['palette', 'Внешний вид', 'appearance'],
         ['smart_toy', 'Ваш Claude', 'yourclaude'],
@@ -328,20 +328,20 @@ PuUI.app({
         button.onclick = () => ui.toast('Выход (симуляция)');
       } else if (pageId === 'payments') {
         ui.el('div', '', 'Текущий план: Free', card);
-        ui.el('div', 'claude-field-label', 'Сохранённых способов оплаты нет', card);
+        ui.el('div', 'claude-field-label', 'Сохраненных способов оплаты нет', card);
         const button = ui.el('button', 'claude-primary-button', 'Улучшить до Pro', card);
         button.type = 'button';
         button.onclick = () => ui.toast('Оплата Claude Pro (симуляция)');
       } else if (pageId === 'appearance') {
         const savedTheme = PuUI.load('theme2', { h: -1, dark: true });
         const row = ui.el('label', '', null, card);
-        ui.el('span', '', 'Тёмная тема', row);
+        ui.el('span', '', 'Темная тема', row);
         const checkbox = ui.el('input', 'switch', null, row);
         checkbox.type = 'checkbox';
         checkbox.checked = !!savedTheme.dark;
         checkbox.onchange = () => {
           PuUI.theme(savedTheme.h, checkbox.checked);
-          ui.toast(checkbox.checked ? 'Тёмная тема включена' : 'Светлая тема включена');
+          ui.toast(checkbox.checked ? 'Темная тема включена' : 'Светлая тема включена');
         };
         ui.el('div', 'claude-field-label', 'Тема применяется ко всему телефону. У Claude при этом сохраняются собственные кремовые цвета.', card);
       } else if (pageId === 'yourclaude') {
@@ -776,7 +776,7 @@ PuUI.app({
           }, hue !== savedTheme.h);
         });
       });
-      card.toggle('Тёмная тема', savedTheme.dark, (dark) => {
+      card.toggle('Темная тема', savedTheme.dark, (dark) => {
         savedTheme.dark = dark;
         PuUI.theme(savedTheme.h, dark);
       });

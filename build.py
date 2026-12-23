@@ -21,7 +21,7 @@ def inline_styles(html: str) -> str:
     for name in LOCAL_STYLES:
         tag = f'<link rel="stylesheet" href="{name}">'
         if html.count(tag) != 1:
-            sys.exit(f"Не нашёл тег стилей {name} в HTML")
+            sys.exit(f"Не нашел тег стилей {name} в HTML")
         css = (SRC / name).read_text(encoding="utf-8")
         if "</style>" in css:
             sys.exit(f"{name} содержит </style>, такой файл нельзя вшить в HTML")
@@ -31,7 +31,7 @@ def inline_styles(html: str) -> str:
 
 def inline_script(html: str, tag: str, code: str, label: str) -> str:
     if html.count(tag) != 1:
-        sys.exit(f"Не нашёл тег скрипта {label} в HTML")
+        sys.exit(f"Не нашел тег скрипта {label} в HTML")
     if "</script>" in code:
         sys.exit(f"{label} содержит </script>, такой файл нельзя вшить в HTML")
     return html.replace(tag, f"<script>\n// {label}\n{code}\n</script>")

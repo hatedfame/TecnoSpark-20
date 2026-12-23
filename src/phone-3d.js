@@ -566,7 +566,7 @@
   box(usbPort, 0.95, 0.8, 0.28, steelMaterial, 0, -7.65, -0.08, 0.12);
   box(usbPort, 0.6, 0.1, 0.02, goldMaterial, 0, -8.02, -0.23, 0.02);
 
-  const headphoneJack = part('Разъём 3,5 мм', -3.6, 0.4);
+  const headphoneJack = part('Разъем 3,5 мм', -3.6, 0.4);
   cylinderZ(headphoneJack, 0.27, 0.34, darkChipMaterial, -2.46, -7.5, -0.05);
   cylinderZ(headphoneJack, 0.13, 0.02, blackMaterial, -2.46, -7.5, -0.23);
 

@@ -380,7 +380,7 @@ window.PuUI = (() => {
     { key: 'bluetooth', label: 'Bluetooth', iconName: 'bluetooth', settingKey: 'bt' },
     { key: 'mobile', label: 'Моб. сеть', iconName: 'signal_cellular_alt', settingKey: 'net' },
     { key: 'hotspot', label: 'Точка доступа', iconName: 'wifi_tethering', settingKey: 'ap' },
-    { key: 'airplane', label: 'Самолёт', iconName: 'flight' },
+    { key: 'airplane', label: 'Самолет', iconName: 'flight' },
     { key: 'flashlight', label: 'Фонарик', iconName: 'flash_on' },
   ];
 
@@ -400,7 +400,7 @@ window.PuUI = (() => {
     const state = shadeState();
     if (tile.settingKey) {
       if (state.airplane) {
-        toast('Выключите режим самолёта');
+        toast('Выключите режим самолета');
         return;
       }
       setSetting(tile.settingKey, !getSetting(tile.settingKey));
@@ -416,7 +416,7 @@ window.PuUI = (() => {
       state.flashlight = !state.flashlight;
       save('quicksettings', state);
       renderShadeTiles();
-      toast(state.flashlight ? 'Фонарик включён (симуляция)' : 'Фонарик выключен');
+      toast(state.flashlight ? 'Фонарик включен (симуляция)' : 'Фонарик выключен');
     }
   }
 
@@ -551,7 +551,7 @@ window.PuUI = (() => {
       el('div', 'notification-card', 'Нет новых уведомлений', notificationsListEl);
     }
 
-    const hint = el('div', 'shade-hint', 'Свайп вверх — закрыть · Wi-Fi и Bluetooth связаны с настройками', shadeEl);
+    const hint = el('div', 'shade-hint', 'Свайп вверх - закрыть · Wi-Fi и Bluetooth связаны с настройками', shadeEl);
     hint.style.flex = 'none';
 
     renderShadeTiles();
@@ -1317,7 +1317,7 @@ window.PuUI = (() => {
     if (apps.claude) appButton(apps.claude, homeApps);
     if (apps.settings) appButton(apps.settings, homeApps);
 
-    el('div', 'home-hint', 'Удерживайте пустое место — настройка · Вверх — приложения · Вниз от часов — шторка', homeScreen);
+    el('div', 'home-hint', 'Удерживайте пустое место - настройка · Вверх - приложения · Вниз от часов - шторка', homeScreen);
     updateClocks();
   }
 
@@ -1353,9 +1353,9 @@ window.PuUI = (() => {
     { iconName: 'waving_hand', title: 'Привет!', text: 'Это PuUI, ваша система.\nНастроим за минуту.', shapeClass: '' },
     { iconName: 'person', title: 'Как вас зовут?', shapeClass: 'intro-shape--circle' },
     { iconName: 'wallpaper', title: 'Чистый стол', text: 'Только обои и док. Все приложения открываются свайпом вверх.', shapeClass: 'intro-shape--squircle' },
-    { iconName: 'palette', title: 'Ваш цвет', text: 'В приложении «Тема» выберите акцент и тёмный или светлый режим.', shapeClass: '' },
+    { iconName: 'palette', title: 'Ваш цвет', text: 'В приложении «Тема» выберите акцент и темный или светлый режим.', shapeClass: '' },
     { iconName: 'code', title: 'Своя «Студия»', text: 'Напишите несколько строк и установите собственное приложение.', shapeClass: 'intro-shape--circle' },
-    { iconName: 'check', title: '', text: 'Всё готово. Приятного пользования.', shapeClass: '' },
+    { iconName: 'check', title: '', text: 'Все готово. Приятного пользования.', shapeClass: '' },
   ];
 
   function renderIntro(stepIndex) {
