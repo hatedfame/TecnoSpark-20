@@ -307,7 +307,7 @@ PuUI.app({
         row.type = 'button';
         ui.icon(iconName, row);
         ui.el('span', 'claude-setting-label', label, row);
-        ui.el('span', 'ms claude-chevron', 'chevron_right', row);
+        ui.icon('chevron_right', row).classList.add('claude-chevron');
         row.onclick = () => showSubpage(pageId, label);
       });
     }
@@ -446,12 +446,13 @@ PuUI.app({
       button.type = 'button';
       const isProfile = className.split(' ').includes('me');
       const iconBox = ui.el('span', 'row-icon' + (isProfile ? ' row-icon--avatar' : ''), null, button);
-      ui.icon(iconName, iconBox);
+      const rowIcon = ui.icon(iconName, iconBox);
+      if (isProfile) rowIcon.classList.add('ph-fill');
       const textBox = ui.el('span', 'row-text', null, button);
       ui.el('span', 'row-name', name, textBox);
       if (sub) ui.el('span', 'row-sub', sub, textBox);
       ui.el('span', 'row-value', value || '', button);
-      ui.el('span', 'ms row-chevron', 'chevron_right', button);
+      ui.icon('chevron_right', button).classList.add('row-chevron');
       button.onclick = onClick;
       rows.push([button, name.toLowerCase()]);
       return button;

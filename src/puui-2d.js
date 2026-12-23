@@ -65,8 +65,68 @@ window.PuUI = (() => {
     return element;
   }
 
+  const ICON_MAP = {
+    add: 'plus',
+    add_box: 'plus-square',
+    arrow_back: 'arrow-left',
+    arrow_upward: 'arrow-up',
+    apps: 'squares-four',
+    auto_awesome: 'sparkle',
+    battery_5_bar: 'battery-full',
+    bluetooth: 'bluetooth',
+    chat: 'chat-circle',
+    check: 'check',
+    checklist: 'list-checks',
+    checkroom: 't-shirt',
+    chevron_right: 'caret-right',
+    close: 'x',
+    code: 'code',
+    credit_card: 'credit-card',
+    delete: 'trash',
+    edit_note: 'note-pencil',
+    expand_more: 'caret-down',
+    extension: 'puzzle-piece',
+    flash_on: 'flashlight',
+    flight: 'airplane',
+    folder_open: 'folder-open',
+    graphic_eq: 'waveform',
+    history: 'clock-counter-clockwise',
+    home: 'house',
+    light_mode: 'sun',
+    lock: 'lock',
+    memory: 'memory',
+    menu: 'list',
+    mic: 'microphone',
+    more_vert: 'dots-three-vertical',
+    notifications: 'bell',
+    open_in_full: 'arrows-out-simple',
+    palette: 'palette',
+    person: 'user',
+    photo_library: 'image',
+    power_settings_new: 'power',
+    public: 'globe',
+    refresh: 'arrow-clockwise',
+    search: 'magnifying-glass',
+    search_off: 'magnifying-glass-minus',
+    settings: 'gear',
+    signal_cellular_alt: 'cell-signal-full',
+    signal_cellular_off: 'cell-signal-slash',
+    smartphone: 'device-mobile',
+    smart_toy: 'robot',
+    star: 'star',
+    swap_vert: 'arrows-down-up',
+    volume_up: 'speaker-high',
+    wallpaper: 'image',
+    waving_hand: 'hand-waving',
+    web_asset: 'browser',
+    widgets: 'squares-four',
+    wifi: 'wifi-high',
+    wifi_off: 'wifi-slash',
+    wifi_tethering: 'broadcast',
+  };
+
   function icon(name, parent) {
-    return el('span', 'ms', name, parent);
+    return el('span', 'ph ph-' + (ICON_MAP[name] || 'square'), null, parent);
   }
 
   function escapeHtml(text) {
@@ -212,7 +272,7 @@ window.PuUI = (() => {
     if (app.iconSvg) {
       tile.innerHTML = app.iconSvg;
     } else {
-      icon(app.icon || 'apps', tile);
+      icon(app.icon || 'apps', tile).classList.add('ph-fill');
     }
     el('span', 'app-label', app.name, button);
     button.onclick = () => openApp(app.id);
@@ -420,19 +480,23 @@ window.PuUI = (() => {
     }
   }
 
+  function setStatusIcon(element, materialName) {
+    element.className = 'ph ph-' + (ICON_MAP[materialName] || 'square') + ' ph-fill';
+  }
+
   function syncStatusIcons() {
     const state = shadeState();
     if (state.airplane) {
-      statusSignalIconEl.textContent = 'flight';
+      setStatusIcon(statusSignalIconEl, 'flight');
       statusSignalIconEl.style.display = '';
-      statusWifiIconEl.textContent = 'wifi_off';
+      setStatusIcon(statusWifiIconEl, 'wifi_off');
     } else if (getSetting('net')) {
-      statusSignalIconEl.textContent = 'signal_cellular_alt';
+      setStatusIcon(statusSignalIconEl, 'signal_cellular_alt');
       statusSignalIconEl.style.display = '';
-      statusWifiIconEl.textContent = getSetting('wifi') ? 'wifi' : 'wifi_off';
+      setStatusIcon(statusWifiIconEl, getSetting('wifi') ? 'wifi' : 'wifi_off');
     } else {
       statusSignalIconEl.style.display = 'none';
-      statusWifiIconEl.textContent = getSetting('wifi') ? 'wifi' : 'wifi_off';
+      setStatusIcon(statusWifiIconEl, getSetting('wifi') ? 'wifi' : 'wifi_off');
     }
     statusBatteryTextEl.textContent = String(Math.round(batteryState.level * 100));
   }
@@ -445,6 +509,8 @@ window.PuUI = (() => {
       const on = isShadeTileOn(tile);
       button.classList.toggle('active', on);
       button.setAttribute('aria-pressed', String(on));
+      const tileIcon = button.querySelector('.ph');
+      if (tileIcon) tileIcon.classList.toggle('ph-fill', on);
     });
     if (brightnessSliderEl) brightnessSliderEl.value = brightnessValue();
     if (volumeSliderEl) volumeSliderEl.value = shadeState().volume ?? 65;
@@ -457,7 +523,7 @@ window.PuUI = (() => {
     if (iconSvg) {
       iconBox.innerHTML = iconSvg;
     } else {
-      icon(iconName, iconBox);
+      icon(iconName, iconBox).classList.add('ph-fill');
     }
     const textBox = el('div', 'notification-text', null, card);
     const head = el('div', 'notification-head', null, textBox);
@@ -1306,7 +1372,7 @@ window.PuUI = (() => {
       const button = el('button', 'dock-option', null, dockEl);
       button.type = 'button';
       const iconBox = el('span', 'dock-option-icon', null, button);
-      icon(iconName, iconBox);
+      icon(iconName, iconBox).classList.add('ph-fill');
       el('span', '', label, button);
       button.onclick = onClick;
     });
@@ -1476,7 +1542,7 @@ window.PuUI = (() => {
           '<div class="lock-time">' + currentTimeString() + '</div>' +
           '<div class="lock-date">' + currentDateString() + '</div>' +
           '<div class="lock-greeting">' + (name ? 'Привет, ' + escapeHtml(name) : '') + '</div>' +
-          '<button id="unlock-button" type="button"><span class="ms">lock</span><span>Смахните вверх или нажмите</span></button>' +
+          '<button id="unlock-button" type="button"><span class="ph ph-lock"></span><span>Смахните вверх или нажмите</span></button>' +
         '</div>';
       animateRise(mainEl.querySelectorAll('.lock-screen > *'), 160);
     } else if (nextState === 'pin') {

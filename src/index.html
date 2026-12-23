@@ -5,7 +5,9 @@
 <title>Tecno Spark 20 - PuUI</title>
 <meta name="description" content="Интерактивная 3D-модель Tecno Spark 20 с операционной системой PuUI на экране: приложения, Claude, настройки, шторка быстрых настроек.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0&family=Onest:wght@200;400;500;600;700&family=Lora:wght@500;600&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/regular/style.css">
+<link rel="stylesheet" href="https://unpkg.com/@phosphor-icons/web@2.1.1/src/fill/style.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@200;400;500;600;700&family=Lora:wght@500;600&display=swap">
 <link rel="stylesheet" href="puui-2d.css">
 <style>
   :root {
@@ -128,17 +130,17 @@
     <header id="statusbar" data-surface="home" title="Шторка быстрых настроек">
       <span id="status-time" class="status-time">--:--</span>
       <span class="status-icons">
-        <span class="ms" id="status-signal-icon">signal_cellular_alt</span>
-        <span class="ms" id="status-wifi-icon">wifi</span>
+        <span class="ph ph-cell-signal-full ph-fill" id="status-signal-icon"></span>
+        <span class="ph ph-wifi-high ph-fill" id="status-wifi-icon"></span>
         <span id="status-battery-text">76</span>
-        <span class="ms">battery_5_bar</span>
+        <span class="ph ph-battery-full ph-fill"></span>
       </span>
     </header>
     <main id="pm"></main>
     <footer id="home-bar">
       <button id="home-button" class="pill" type="button" aria-label="Домой"></button>
       <button id="power-button" type="button" aria-label="Питание: короткое нажатие - заблокировать, удерживать - выключить">
-        <span class="ms">power_settings_new</span>
+        <span class="ph ph-power"></span>
       </button>
     </footer>
     <div id="toast" class="glass-card" role="status"></div>
