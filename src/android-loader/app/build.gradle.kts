@@ -1,0 +1,50 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "wtf.remake.puui"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "wtf.remake.puui"
+        minSdk = 26
+        targetSdk = 34
+        versionCode = 1
+        versionName = "1.0.0"
+        buildConfigField("String", "GITHUB_REPO", "\"hatedfame/puui\"")
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+}
+
+val copyTecnoHtml by tasks.registering(Copy::class) {
+    from(layout.projectDirectory.dir("../../../build/tecno.html"))
+    into(layout.projectDirectory.dir("src/main/assets"))
+}
+tasks.named("preBuild") {
+    dependsOn(copyTecnoHtml)
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
+    implementation("com.google.android.material:material:1.12.0")
+}
