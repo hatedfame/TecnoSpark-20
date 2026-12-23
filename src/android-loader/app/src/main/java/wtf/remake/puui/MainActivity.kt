@@ -68,7 +68,6 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -93,12 +92,6 @@ private sealed interface ChangelogEntry {
 class MainActivity : ComponentActivity() {
 
     private enum class Screen { SPLASH, CHANGELOG }
-
-    private data class ReleaseInfo(
-        val tag: String,
-        val body: String,
-        val assets: Map<String, String>,
-    )
 
     private val preferences by lazy { getSharedPreferences("loader", MODE_PRIVATE) }
 
@@ -154,35 +147,38 @@ class MainActivity : ComponentActivity() {
         return false
     }
 
-    private fun fetchLatestRelease(): ReleaseInfo {
-        val url = URL("https://api.github.com/repos/" + BuildConfig.GITHUB_REPO + "/releases/latest")
-        val connection = (url.openConnection() as HttpURLConnection).apply {
+    private fun releaseDownloadUrl(tag: String, assetName: String): String =
+        "https://github.com/" + BuildConfig.GITHUB_REPO + "/releases/download/v" + tag + "/" + assetName
+
+    private fun fetchLatestTag(): String {
+        val connection = (URL("https://github.com/" + BuildConfig.GITHUB_REPO + "/releases/latest")
+            .openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             connectTimeout = 8000
             readTimeout = 15000
-            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("User-Agent", "PuUI-Loader")
+        }
+        val code = connection.responseCode
+        val location = connection.getHeaderField("Location")
+        connection.disconnect()
+        if (code !in 300..399 || location.isNullOrEmpty()) {
+            throw IOException("GitHub ответил " + code)
+        }
+        val tag = location.substringAfterLast("/tag/").removePrefix("v")
+        if (tag.isEmpty() || tag == location) throw IOException("Не понял ответ GitHub")
+        return tag
+    }
+
+    private fun fetchChangelogText(tag: String): String {
+        val connection = (URL(releaseDownloadUrl(tag, "changelog.txt")).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 8000
+            readTimeout = 15000
             setRequestProperty("User-Agent", "PuUI-Loader")
         }
         if (connection.responseCode !in 200..299) {
-            throw IOException("GitHub ответил " + connection.responseCode)
+            throw IOException("Список изменений не найден: " + connection.responseCode)
         }
-        val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-        val assets = mutableMapOf<String, String>()
-        val assetsArray = json.optJSONArray("assets")
-        if (assetsArray != null) {
-            for (index in 0 until assetsArray.length()) {
-                val asset = assetsArray.getJSONObject(index)
-                val name = asset.optString("name")
-                val downloadUrl = asset.optString("browser_download_url")
-                if (name.isNotEmpty() && downloadUrl.isNotEmpty()) {
-                    assets[name] = downloadUrl
-                }
-            }
-        }
-        return ReleaseInfo(
-            json.optString("tag_name").removePrefix("v"),
-            json.optString("body"),
-            assets,
-        )
+        return connection.inputStream.bufferedReader().use { it.readText() }
     }
 
     private fun downloadToFile(urlText: String, target: File, onPercent: (Int) -> Unit = {}) {
@@ -230,43 +226,48 @@ class MainActivity : ComponentActivity() {
         downloadFraction = null
         statusText = "Проверяю обновления на GitHub..."
         try {
-            val release = withContext(Dispatchers.IO) { fetchLatestRelease() }
-            if (release.tag.isEmpty()) throw IOException("Релиз не найден")
+            val tag = withContext(Dispatchers.IO) { fetchLatestTag() }
 
-            latestTag = release.tag
-            latestBody = release.body
-            preferences.edit()
-                .putString("cached_tag", release.tag)
-                .putString("cached_body", release.body)
-                .apply()
+            latestTag = tag
+            preferences.edit().putString("cached_tag", tag).apply()
 
-            val apkAsset = release.assets["puui-loader.apk"]
-            if (isNewerVersion(release.tag, BuildConfig.VERSION_NAME) && apkAsset != null) {
-                apkUpdateTag = release.tag
-                apkDownloadUrl = apkAsset
+            if (isNewerVersion(tag, BuildConfig.VERSION_NAME)) {
+                apkUpdateTag = tag
+                apkDownloadUrl = releaseDownloadUrl(tag, "puui-loader.apk")
             } else {
                 apkUpdateTag = null
                 apkDownloadUrl = null
             }
 
-            val currentHtmlVersion = installedHtmlVersion()
-            val htmlAsset = release.assets["tecno.html"]
             var htmlWasDownloaded = false
-            if (isNewerVersion(release.tag, currentHtmlVersion) && htmlAsset != null) {
+            if (isNewerVersion(tag, installedHtmlVersion())) {
                 withContext(Dispatchers.IO) {
-                    downloadToFile(htmlAsset, File(filesDir, "tecno.html")) { percent ->
+                    downloadToFile(releaseDownloadUrl(tag, "tecno.html"), File(filesDir, "tecno.html")) { percent ->
                         downloadFraction = percent / 100f
-                        statusText = "Скачиваю PuUI " + release.tag + ": " + percent + "%"
+                        statusText = "Скачиваю PuUI " + tag + ": " + percent + "%"
                     }
                 }
-                preferences.edit().putString("html_version", release.tag).apply()
+                preferences.edit().putString("html_version", tag).apply()
                 htmlWasDownloaded = true
+            }
+
+            val seenVersion = preferences.getString("seen_version", "")
+            if (seenVersion != tag) {
+                try {
+                    val changelogText = withContext(Dispatchers.IO) { fetchChangelogText(tag) }
+                    latestBody = changelogText
+                    preferences.edit().putString("cached_body", changelogText).apply()
+                } catch (error: Exception) {
+                    latestBody = preferences.getString("cached_body", "") ?: ""
+                }
+            } else {
+                latestBody = preferences.getString("cached_body", "") ?: latestBody
             }
 
             downloadFraction = null
             statusText = when {
-                apkUpdateTag != null -> "Нашлась версия " + release.tag + ". Можно обновить приложение или запустить PuUI как есть."
-                htmlWasDownloaded -> "Версия " + release.tag + " готова. Нажимайте запуск."
+                apkUpdateTag != null -> "Нашлась версия " + tag + ". Можно обновить приложение или запустить PuUI как есть."
+                htmlWasDownloaded -> "Версия " + tag + " готова. Нажимайте запуск."
                 else -> "Все обновлено, версия " + installedHtmlVersion() + ". Можно запускать."
             }
         } catch (error: Exception) {
