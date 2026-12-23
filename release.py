@@ -21,11 +21,12 @@ REPO = "hatedfame/TecnoSpark-20"
 API = "https://api.github.com"
 
 
-def api_request(method, path, token, data=None, content_type="application/json"):
+def api_request(method, path, token, data=None, content_type="application/json", upload=False):
     body = None
     if data is not None:
         body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode("utf-8")
-    request = urllib.request.Request(API + path, data=body, method=method)
+    base = "https://uploads.github.com" if upload else API
+    request = urllib.request.Request(base + path, data=body, method=method)
     request.add_header("Authorization", "Bearer " + token)
     request.add_header("Accept", "application/vnd.github+json")
     request.add_header("X-GitHub-Api-Version", "2022-11-28")
@@ -95,6 +96,7 @@ def main() -> None:
             token,
             data=path.read_bytes(),
             content_type=content_type,
+            upload=True,
         )
         if status not in (200, 201):
             sys.exit(f"Не удалось приложить {name}: {result.get('message', status)}")
