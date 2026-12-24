@@ -7220,6 +7220,7 @@ function convertedDimensionCss(value) {
   const trimmed = value.trim();
   if (trimmed === '-1') return '100%';
   if (trimmed === '-2') return 'auto';
+  if (/^0(dp|sp|px)?$/.test(trimmed)) return 'auto';
   if (trimmed === 'match_parent') return '100%';
   if (trimmed === 'wrap_content') return 'auto';
   const match = trimmed.match(/^(-?[\d.]+)(dp|sp)$/);
@@ -7509,7 +7510,7 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
   const regsSize = u16(codeOff);
   const insnsSize = u32(codeOff + 12);
   const insnsAt = codeOff + 16;
-  const regs = new Array(regsSize).fill(null);
+  let regs = new Array(regsSize).fill(null);
   const statements = [];
   const listeners = [];
   const usedFields = new Set();
@@ -7533,6 +7534,12 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
     if (abs.t === 'arrayElem') {
       usedArrays.add(abs.name);
       return `fields[${JSON.stringify(abs.name)}][${abs.index}]`;
+    }
+    if (abs.t === 'textOf') {
+      const ref = resIdToRef(abs.resId);
+      if (!ref) return "''";
+      const viewExpr = `views[${JSON.stringify(ref)}]`;
+      return `(${viewExpr}.value ?? ${viewExpr}.textContent ?? '')`;
     }
     if (abs.t === 'builder') {
       if (!abs.parts.length) return "''";
@@ -7602,6 +7609,25 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
       pending = null;
       return;
     }
+    if (methodName === 'getText' && args[0] && args[0].t === 'view') {
+      pending = { t: 'textOf', resId: args[0].resId };
+      return;
+    }
+    if (methodName === 'equals') {
+      pending = { t: 'expr', js: `(${exprJs(args[0])} === ${exprJs(args[1])})` };
+      return;
+    }
+    if (methodName === 'startActivity') {
+      const intent = args[1];
+      let targetName = 'другое окно';
+      const classArg = intent && intent.captureArgs ? intent.captureArgs[1] : null;
+      if (classArg && classArg.type) {
+        targetName = classArg.type.split('/').pop().replace(/;$/, '');
+      }
+      statements.push(`ui.toast('Переход: ' + ${JSON.stringify(targetName)});`);
+      pending = null;
+      return;
+    }
     if (methodName === '<init>' && args[0] && args[0].t === 'object') {
       args[0].captureArgs = args.slice(1);
       pending = args[0];
@@ -7647,11 +7673,127 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
     pending = { t: 'unknown' };
   }
 
+  function cloneRegs(source) {
+    return source.map((reg) => {
+      if (!reg) return reg;
+      const copy = { ...reg };
+      if (reg.parts) copy.parts = [...reg.parts];
+      if (reg.captureArgs) copy.captureArgs = [...reg.captureArgs];
+      return copy;
+    });
+  }
+
+  function instructionLengthAt(atPc) {
+    const codeUnit = u16(insnsAt + atPc * 2);
+    const opcode = codeUnit & 0xff;
+    if ((opcode >= 0x6e && opcode <= 0x72) || (opcode >= 0x74 && opcode <= 0x78)) return 3;
+    if (opcode === 0x14 || opcode === 0x17 || opcode === 0x18 || opcode === 0x24 || opcode === 0x25 || opcode === 0x2a) return 3;
+    if (opcode === 0x13 || opcode === 0x15 || opcode === 0x16 || opcode === 0x1a || opcode === 0x1b || opcode === 0x1c ||
+        opcode === 0x1f || opcode === 0x22 || opcode === 0x23 || opcode === 0x29 ||
+        (opcode >= 0x32 && opcode <= 0x3d) || (opcode >= 0x44 && opcode <= 0x51) ||
+        (opcode >= 0x52 && opcode <= 0x5f) || (opcode >= 0x60 && opcode <= 0x6a) ||
+        (opcode >= 0xd8 && opcode <= 0xdf) || opcode === 0x02 || opcode === 0x03) return 2;
+    return 1;
+  }
+
+  function branchConditionJs(branchOp, aAbs, bAbs) {
+    const aJs = exprJs(aAbs);
+    if (branchOp === 0x32) return `${aJs} !== ${exprJs(bAbs)}`;
+    if (branchOp === 0x33) return `${aJs} === ${exprJs(bAbs)}`;
+    if (branchOp === 0x34) return `${aJs} >= ${exprJs(bAbs)}`;
+    if (branchOp === 0x35) return `${aJs} < ${exprJs(bAbs)}`;
+    if (branchOp === 0x36) return `${aJs} <= ${exprJs(bAbs)}`;
+    if (branchOp === 0x37) return `${aJs} > ${exprJs(bAbs)}`;
+    if (branchOp === 0x38) return aAbs && aAbs.t === 'expr' ? `(${aAbs.js})` : `${aJs} !== 0`;
+    if (branchOp === 0x39) return aAbs && aAbs.t === 'expr' ? `!(${aAbs.js})` : `${aJs} === 0`;
+    if (branchOp === 0x3a) return `${aJs} >= 0`;
+    if (branchOp === 0x3b) return `${aJs} < 0`;
+    if (branchOp === 0x3c) return `${aJs} <= 0`;
+    if (branchOp === 0x3d) return `${aJs} > 0`;
+    return 'false';
+  }
+
+  const blockStack = [];
   let pc = 0;
   while (pc < insnsSize && !unsupported) {
     const unit = u16(insnsAt + pc * 2);
     const op = unit & 0xff;
     const aa = (unit >> 8) & 0xff;
+    while (blockStack.length && pc === blockStack[blockStack.length - 1].endTarget) {
+      const finishedBlock = blockStack.pop();
+      statements.push('}');
+      if (finishedBlock.phase === 'thenNoElse') regs = cloneRegs(finishedBlock.snapshot);
+    }
+    if (op >= 0x32 && op <= 0x3d) {
+      const isZeroBranch = op >= 0x38;
+      const targetOffset = view.getInt16(insnsAt + (pc + 1) * 2, true);
+      const targetPc = pc + targetOffset;
+      if (targetPc <= pc) {
+        unsupported = true;
+        break;
+      }
+      const condJs = branchConditionJs(op, regs[aa], isZeroBranch ? null : regs[(unit >> 12) & 0xf]);
+      let gotoInfo = null;
+      let scanPc = pc + 2;
+      while (scanPc < targetPc) {
+        const scanUnit = u16(insnsAt + scanPc * 2);
+        const scanOp = scanUnit & 0xff;
+        const scanLen = instructionLengthAt(scanPc);
+        if (scanLen <= 0) break;
+        if (scanOp === 0x28 || scanOp === 0x29 || scanOp === 0x2a) {
+          let gotoOffset = 0;
+          if (scanOp === 0x28) {
+            gotoOffset = (scanUnit >> 8) & 0xff;
+            if (gotoOffset & 0x80) gotoOffset -= 256;
+          } else if (scanOp === 0x29) {
+            gotoOffset = view.getInt16(insnsAt + (scanPc + 1) * 2, true);
+          } else {
+            gotoOffset = view.getInt32(insnsAt + (scanPc + 1) * 2, true);
+          }
+          const gotoTarget = scanPc + gotoOffset;
+          if (gotoTarget >= targetPc) {
+            gotoInfo = { gotoPc: scanPc, gotoTarget };
+            break;
+          }
+        }
+        scanPc += scanLen;
+      }
+      if (gotoInfo) {
+        statements.push(`if (${condJs}) {`);
+        blockStack.push({ phase: 'then', endTarget: gotoInfo.gotoTarget, gotoPc: gotoInfo.gotoPc, elseTarget: targetPc, snapshot: cloneRegs(regs) });
+      } else {
+        statements.push(`if (${condJs}) {`);
+        blockStack.push({ phase: 'thenNoElse', endTarget: targetPc, snapshot: cloneRegs(regs) });
+      }
+      pc += 2;
+      continue;
+    }
+    if (op === 0x28 || op === 0x29 || op === 0x2a) {
+      let gotoOffset = 0;
+      if (op === 0x28) {
+        gotoOffset = aa;
+        if (gotoOffset & 0x80) gotoOffset -= 256;
+      } else if (op === 0x29) {
+        gotoOffset = view.getInt16(insnsAt + (pc + 1) * 2, true);
+      } else {
+        gotoOffset = view.getInt32(insnsAt + (pc + 1) * 2, true);
+      }
+      const gotoTarget = pc + gotoOffset;
+      const topBlock = blockStack[blockStack.length - 1];
+      if (topBlock && topBlock.phase === 'then' && pc === topBlock.gotoPc) {
+        statements.push('} else {');
+        regs = cloneRegs(topBlock.snapshot);
+        topBlock.phase = 'else';
+        pc = topBlock.elseTarget;
+        continue;
+      }
+      if (gotoTarget > pc) {
+        pc = gotoTarget;
+        continue;
+      }
+      unsupported = true;
+      break;
+    }
     if (op === 0x00) {
       pc += 1;
     } else if (op === 0x12) {
@@ -7672,7 +7814,10 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
       regs[aa] = { t: 'string', v: dex.strings[u16(insnsAt + (pc + 1) * 2)] || '' };
       pc += 2;
     } else if (op === 0x1c || op === 0x1f) {
-      if (op === 0x1c) regs[aa] = { t: 'unknown' };
+      if (op === 0x1c) {
+        const classTypeIdx = u16(insnsAt + (pc + 1) * 2);
+        regs[aa] = { t: 'object', type: dex.types[classTypeIdx] || '' };
+      }
       pc += 2;
     } else if (op === 0x22) {
       regs[aa] = { t: 'object', type: dex.types[u16(insnsAt + (pc + 1) * 2)] || '' };
@@ -7791,6 +7936,10 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
       unsupported = true;
     }
   }
+  while (blockStack.length) {
+    blockStack.pop();
+    statements.push('}');
+  }
   return { statements, listeners, usedFields, usedArrays, unsupported, returnAbstract };
 }
 
@@ -7822,8 +7971,10 @@ function extractDexHandlers(dexBytesList, tree, resources) {
       cls.methods.forEach((method) => {
         if (!method.codeOff) return;
         if (!['onCreate', 'onCreateView', 'onViewCreated', '<init>'].includes(method.name)) return;
-        const analyzed = analyzeDexMethod(dexBytes, dex, method.codeOff, resIdToRef, null);
-        analyzed.listeners.forEach((listener) => registrations.push(listener));
+        try {
+          const analyzed = analyzeDexMethod(dexBytes, dex, method.codeOff, resIdToRef, null);
+          analyzed.listeners.forEach((listener) => registrations.push(listener));
+        } catch (error) {}
       });
     });
     const capturesByType = new Map();
@@ -7843,7 +7994,12 @@ function extractDexHandlers(dexBytesList, tree, resources) {
       if (!isListener) return;
       const onClick = cls.methods.find((method) => method.name === 'onClick' && method.codeOff);
       if (!onClick) return;
-      const analyzed = analyzeDexMethod(dexBytes, dex, onClick.codeOff, resIdToRef, capturesByType.get(cls.type) || null);
+      let analyzed;
+      try {
+        analyzed = analyzeDexMethod(dexBytes, dex, onClick.codeOff, resIdToRef, capturesByType.get(cls.type) || null);
+      } catch (error) {
+        return;
+      }
       if (analyzed.unsupported || !analyzed.statements.length) return;
       registrations.forEach((registration) => {
         if (registration.type !== cls.type) return;

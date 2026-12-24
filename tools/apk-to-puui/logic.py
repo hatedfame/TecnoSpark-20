@@ -365,6 +365,12 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
         if kind == 'arrayElem':
             used_arrays.add(abs_value['name'])
             return f"fields[{json.dumps(abs_value['name'])}][{abs_value['index']}]"
+        if kind == 'textOf':
+            ref = res_id_to_ref(abs_value['resId'])
+            if not ref:
+                return "''"
+            view_expr = f"views[{json.dumps(ref)}]"
+            return f"({view_expr}.value ?? {view_expr}.textContent ?? '')"
         if kind == 'builder':
             if not abs_value['parts']:
                 return "''"
@@ -428,6 +434,21 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
             args[0]['captureArgs'] = args[1:]
             state['pending'] = args[0]
             return
+        if method_name == 'getText' and args and args[0] and args[0].get('t') == 'view':
+            state['pending'] = {'t': 'textOf', 'resId': args[0]['resId']}
+            return
+        if method_name == 'equals':
+            state['pending'] = {'t': 'expr', 'js': f"({expr_js(args[0] if args else None)} === {expr_js(args[1] if len(args) > 1 else None)})"}
+            return
+        if method_name == 'startActivity':
+            intent = args[1] if len(args) > 1 else None
+            target_name = 'другое окно'
+            class_arg = intent.get('captureArgs', [None, None])[1] if intent and intent.get('captureArgs') else None
+            if class_arg and class_arg.get('type'):
+                target_name = class_arg['type'].split('/')[-1].rstrip(';')
+            statements.append(f"ui.toast('Переход: ' + {json.dumps(target_name, ensure_ascii=False)});")
+            state['pending'] = None
+            return
         if method_name == 'setOnClickListener' and len(args) > 1:
             receiver, listener = args[0], args[1]
             if receiver and receiver.get('t') == 'view' and listener and listener.get('t') == 'object':
@@ -459,11 +480,123 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
                     return
         state['pending'] = {'t': 'unknown'}
 
+    def clone_regs(source):
+        cloned = []
+        for reg in source:
+            if not reg:
+                cloned.append(reg)
+                continue
+            copy = dict(reg)
+            if reg.get('parts') is not None:
+                copy['parts'] = list(reg['parts'])
+            if reg.get('captureArgs') is not None:
+                copy['captureArgs'] = list(reg['captureArgs'])
+            cloned.append(copy)
+        return cloned
+
+    def instruction_length_at(at_pc):
+        opcode = u16(insns_at + at_pc * 2) & 0xFF
+        if (0x6E <= opcode <= 0x72) or (0x74 <= opcode <= 0x78):
+            return 3
+        if opcode in (0x14, 0x17, 0x18, 0x24, 0x25, 0x2A):
+            return 3
+        if opcode in (0x13, 0x15, 0x16, 0x1A, 0x1B, 0x1C, 0x1F, 0x22, 0x23, 0x29, 0x02, 0x03) or \
+                (0x32 <= opcode <= 0x3D) or (0x44 <= opcode <= 0x51) or (0x52 <= opcode <= 0x5F) or \
+                (0x60 <= opcode <= 0x6A) or (0xD8 <= opcode <= 0xDF):
+            return 2
+        return 1
+
+    def branch_condition_js(branch_op, a_abs, b_abs):
+        a_js = expr_js(a_abs)
+        if branch_op == 0x32:
+            return f"{a_js} !== {expr_js(b_abs)}"
+        if branch_op == 0x33:
+            return f"{a_js} === {expr_js(b_abs)}"
+        if branch_op == 0x34:
+            return f"{a_js} >= {expr_js(b_abs)}"
+        if branch_op == 0x35:
+            return f"{a_js} < {expr_js(b_abs)}"
+        if branch_op == 0x36:
+            return f"{a_js} <= {expr_js(b_abs)}"
+        if branch_op == 0x37:
+            return f"{a_js} > {expr_js(b_abs)}"
+        if branch_op == 0x38:
+            return f"({a_abs['js']})" if a_abs and a_abs.get('t') == 'expr' else f"{a_js} !== 0"
+        if branch_op == 0x39:
+            return f"!({a_abs['js']})" if a_abs and a_abs.get('t') == 'expr' else f"{a_js} === 0"
+        if branch_op == 0x3A:
+            return f"{a_js} >= 0"
+        if branch_op == 0x3B:
+            return f"{a_js} < 0"
+        if branch_op == 0x3C:
+            return f"{a_js} <= 0"
+        if branch_op == 0x3D:
+            return f"{a_js} > 0"
+        return 'false'
+
+    def goto_offset_at(at_pc, opcode, unit):
+        if opcode == 0x28:
+            offset = (unit >> 8) & 0xFF
+            return offset - 256 if offset & 0x80 else offset
+        if opcode == 0x29:
+            return struct.unpack_from('<h', data, insns_at + (at_pc + 1) * 2)[0]
+        return struct.unpack_from('<i', data, insns_at + (at_pc + 1) * 2)[0]
+
+    block_stack = []
     pc = 0
     while pc < insns_size and not state['unsupported']:
         unit = u16(insns_at + pc * 2)
         op = unit & 0xFF
         aa = (unit >> 8) & 0xFF
+        while block_stack and pc == block_stack[-1]['end_target']:
+            finished_block = block_stack.pop()
+            statements.append('}')
+            if finished_block['phase'] == 'thenNoElse':
+                regs = clone_regs(finished_block['snapshot'])
+        if 0x32 <= op <= 0x3D:
+            is_zero_branch = op >= 0x38
+            target_offset = struct.unpack_from('<h', data, insns_at + (pc + 1) * 2)[0]
+            target_pc = pc + target_offset
+            if target_pc <= pc:
+                state['unsupported'] = True
+                break
+            cond_js = branch_condition_js(op, regs[aa] if aa < len(regs) else None, None if is_zero_branch else regs[(unit >> 12) & 0xF])
+            goto_info = None
+            scan_pc = pc + 2
+            while scan_pc < target_pc:
+                scan_unit = u16(insns_at + scan_pc * 2)
+                scan_op = scan_unit & 0xFF
+                scan_len = instruction_length_at(scan_pc)
+                if scan_len <= 0:
+                    break
+                if scan_op in (0x28, 0x29, 0x2A):
+                    goto_target = scan_pc + goto_offset_at(scan_pc, scan_op, scan_unit)
+                    if goto_target >= target_pc:
+                        goto_info = {'goto_pc': scan_pc, 'goto_target': goto_target}
+                        break
+                scan_pc += scan_len
+            if goto_info:
+                statements.append(f'if ({cond_js}) {{')
+                block_stack.append({'phase': 'then', 'end_target': goto_info['goto_target'], 'goto_pc': goto_info['goto_pc'], 'else_target': target_pc, 'snapshot': clone_regs(regs)})
+            else:
+                statements.append(f'if ({cond_js}) {{')
+                block_stack.append({'phase': 'thenNoElse', 'end_target': target_pc, 'snapshot': clone_regs(regs)})
+            pc += 2
+            continue
+        if op in (0x28, 0x29, 0x2A):
+            goto_target = pc + goto_offset_at(pc, op, unit)
+            top_block = block_stack[-1] if block_stack else None
+            if top_block and top_block['phase'] == 'then' and pc == top_block['goto_pc']:
+                statements.append('} else {')
+                regs = clone_regs(top_block['snapshot'])
+                top_block['phase'] = 'else'
+                pc = top_block['else_target']
+                continue
+            if goto_target > pc:
+                pc = goto_target
+                continue
+            state['unsupported'] = True
+            break
         if op == 0x00:
             pc += 1
         elif op == 0x12:
@@ -486,7 +619,8 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
             pc += 2
         elif op in (0x1C, 0x1F):
             if op == 0x1C:
-                regs[aa] = {'t': 'unknown'}
+                type_idx = u16(insns_at + (pc + 1) * 2)
+                regs[aa] = {'t': 'object', 'type': dex['types'][type_idx] if type_idx < len(dex['types']) else ''}
             pc += 2
         elif op == 0x22:
             type_idx = u16(insns_at + (pc + 1) * 2)
@@ -601,6 +735,9 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
             pc += 3
         else:
             state['unsupported'] = True
+    while block_stack:
+        block_stack.pop()
+        statements.append('}')
     return {
         'statements': statements,
         'listeners': listeners,

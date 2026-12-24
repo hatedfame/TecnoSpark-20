@@ -87,6 +87,8 @@ def dimension_css(value, is_height=False):
     if not isinstance(value, str):
         return None
     value = value.strip()
+    if re.fullmatch(r'0(dp|sp|px)?', value):
+        return 'auto'
     if value == '-1':
         return '100%'
     if value == '-2':
