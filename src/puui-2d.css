@@ -318,7 +318,7 @@
 }
 
 .glass-card {
-  background: var(--con2);
+  background: color-mix(in srgb, var(--con2) 85%, transparent);
   border: 1px solid var(--line);
   border-radius: 28px;
 }
@@ -576,7 +576,8 @@
   padding: 16px 18px;
   border: 1px solid var(--line);
   border-radius: 28px;
-  background: var(--con2);
+  background: color-mix(in srgb, var(--con2) 80%, transparent);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 20%);
   color: var(--on);
   overflow: hidden;
   touch-action: pan-y;
@@ -1406,6 +1407,7 @@
   border-radius: 50% 22% 50% 22%;
   background: var(--con);
   color: var(--pri);
+  animation: intro-morph 8s ease-in-out infinite alternate;
 }
 
 .intro-shape--circle {
@@ -2879,6 +2881,213 @@
 .preset-row > .btn {
   padding: 11px 6px;
   font-size: 13px;
+}
+
+@keyframes intro-morph {
+  50% {
+    border-radius: 30%;
+    rotate: 8deg;
+  }
+
+  to {
+    border-radius: 22% 50% 22% 50%;
+  }
+}
+
+.music-widget-main {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  min-width: 0;
+}
+
+.music-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.music-cover {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  color: #fff;
+}
+
+.music-cover .ph {
+  font-size: 28px;
+}
+
+.widget-size-s .music-cover {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+}
+
+.widget-size-s .music-cover .ph {
+  font-size: 20px;
+}
+
+.widget-size-l .music-cover {
+  width: 96px;
+  height: 96px;
+  border-radius: 24px;
+}
+
+.widget-size-l .music-cover .ph {
+  font-size: 40px;
+}
+
+.music-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.music-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.music-artist {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.music-progress-wrap {
+  display: none;
+}
+
+.widget-size-m .music-progress-wrap,
+.widget-size-l .music-progress-wrap {
+  display: block;
+}
+
+.music-times {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 5px;
+  font-size: 11px;
+  opacity: 0.65;
+}
+
+.music-controls {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.widget-size-m .music-controls,
+.widget-size-l .music-controls {
+  display: flex;
+}
+
+.music-control-btn {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--on);
+}
+
+.music-control-btn .ph {
+  font-size: 21px;
+}
+
+.music-play-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--pri);
+  color: var(--onpri);
+}
+
+.music-play-btn .ph {
+  font-size: 22px;
+}
+
+.widget-size-m .music-play-btn--inline,
+.widget-size-l .music-play-btn--inline {
+  display: none;
+}
+
+.widget-size-m .music-controls .music-play-btn,
+.widget-size-l .music-controls .music-play-btn {
+  width: 52px;
+  height: 52px;
+}
+
+.widget-size-m .music-controls .music-play-btn .ph,
+.widget-size-l .music-controls .music-play-btn .ph {
+  font-size: 26px;
+}
+
+.music-visualizer {
+  display: none;
+  align-items: flex-end;
+  gap: 4px;
+  height: 22px;
+}
+
+.widget-size-l .music-visualizer {
+  display: flex;
+}
+
+.music-visualizer span {
+  width: 4px;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--pri);
+  transform-origin: bottom;
+  transform: scaleY(0.3);
+}
+
+.home-widget.playing .music-visualizer span {
+  animation: music-eq 0.9s ease-in-out infinite alternate;
+}
+
+.music-visualizer span:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.music-visualizer span:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.music-visualizer span:nth-child(4) {
+  animation-delay: 0.54s;
+}
+
+.music-visualizer span:nth-child(5) {
+  animation-delay: 0.27s;
+}
+
+@keyframes music-eq {
+  from {
+    transform: scaleY(0.25);
+  }
+
+  to {
+    transform: scaleY(1);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

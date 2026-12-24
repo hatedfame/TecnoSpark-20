@@ -120,6 +120,11 @@ window.PuUI = (() => {
     waving_hand: 'hand-waving',
     web_asset: 'browser',
     widgets: 'squares-four',
+    music_note: 'music-note',
+    play_arrow: 'play',
+    pause: 'pause',
+    skip_next: 'skip-forward',
+    skip_previous: 'skip-back',
     wifi: 'wifi-high',
     wifi_off: 'wifi-slash',
     wifi_tethering: 'broadcast',
@@ -164,6 +169,7 @@ window.PuUI = (() => {
     document.querySelectorAll('.widget-clock-date, .lock-date').forEach((element) => {
       element.textContent = currentDateString();
     });
+    updateMusicWidgets();
   }
 
   function toast(message) {
@@ -944,6 +950,7 @@ window.PuUI = (() => {
     { type: 'battery', name: 'Батарея', description: 'Процент заряда, состояние и кольцо прогресса', sizeLabel: '4 x 2', colSpan: 4, rowSpan: 2 },
     { type: 'memory', name: 'Память', description: 'Оперативная память и хранилище устройства', sizeLabel: '4 x 2', colSpan: 4, rowSpan: 2 },
     { type: 'calendar', name: 'Календарь', description: 'Сегодня, неделя или месяц целиком', sizeLabel: '4 x 3', colSpan: 4, rowSpan: 3 },
+    { type: 'music', name: 'Музыка', description: 'Плеер с треками и обложкой', sizeLabel: '4 x 2', colSpan: 4, rowSpan: 2 },
   ];
 
   function defaultHomeWidgets() {
@@ -1111,11 +1118,138 @@ window.PuUI = (() => {
     }
   }
 
+  const MUSIC_TRACKS = [
+    { title: 'Неоновый город', artist: 'Vector Seven', duration: 214, gradient: 'linear-gradient(135deg, #7c3aed, #2563eb)' },
+    { title: 'Утро в городе', artist: 'Dawn Collective', duration: 187, gradient: 'linear-gradient(135deg, #f59e0b, #ec4899)' },
+    { title: 'Пластик и стекло', artist: 'Monokle', duration: 243, gradient: 'linear-gradient(135deg, #0ea5e9, #10b981)' },
+  ];
+
+  function formatTrackTime(totalSeconds) {
+    const safe = Math.max(0, Math.floor(totalSeconds || 0));
+    return Math.floor(safe / 60) + ':' + String(safe % 60).padStart(2, '0');
+  }
+
+  function musicStateFor(instanceId) {
+    const states = load('musicPlayer', {});
+    if (!states[instanceId]) {
+      states[instanceId] = { track: 0, playing: false, progress: 0 };
+      save('musicPlayer', states);
+    }
+    return states[instanceId];
+  }
+
+  function saveMusicState(instanceId, state) {
+    const states = load('musicPlayer', {});
+    states[instanceId] = state;
+    save('musicPlayer', states);
+  }
+
+  function refreshMusicWidget(widgetEl) {
+    [...widgetEl.children].forEach((child) => {
+      if (!child.classList.contains('widget-delete') && !child.classList.contains('widget-resize')) child.remove();
+    });
+    renderWidgetContent('music', widgetEl);
+  }
+
+  function updateMusicWidgets() {
+    const states = load('musicPlayer', {});
+    let changed = false;
+    Object.entries(states).forEach(([, state]) => {
+      if (!state.playing) return;
+      state.progress = (state.progress || 0) + 2;
+      const track = MUSIC_TRACKS[state.track] || MUSIC_TRACKS[0];
+      if (state.progress >= track.duration) {
+        state.track = (state.track + 1) % MUSIC_TRACKS.length;
+        state.progress = 0;
+      }
+      changed = true;
+    });
+    if (!changed) return;
+    save('musicPlayer', states);
+    document.querySelectorAll('.home-widget.is-music').forEach((widgetEl) => refreshMusicWidget(widgetEl));
+  }
+
+  function buildMusicWidgetContent(parent) {
+    const instanceId = parent.dataset.instanceId || 'preview';
+    const state = musicStateFor(instanceId);
+    const track = MUSIC_TRACKS[state.track] || MUSIC_TRACKS[0];
+    parent.classList.toggle('playing', !!state.playing);
+
+    const main = el('div', 'music-widget-main', null, parent);
+    const row = el('div', 'music-row', null, main);
+    const cover = el('div', 'music-cover', null, row);
+    cover.style.background = track.gradient;
+    icon('music_note', cover);
+    const meta = el('div', 'music-meta', null, row);
+    el('div', 'music-title', track.title, meta);
+    el('div', 'music-artist', track.artist, meta);
+
+    const togglePlay = () => {
+      state.playing = !state.playing;
+      saveMusicState(instanceId, state);
+      refreshMusicWidget(parent);
+    };
+    const skip = (direction) => {
+      state.track = (state.track + direction + MUSIC_TRACKS.length) % MUSIC_TRACKS.length;
+      state.progress = 0;
+      saveMusicState(instanceId, state);
+      refreshMusicWidget(parent);
+    };
+
+    const inlinePlay = el('button', 'music-play-btn music-play-btn--inline', null, row);
+    inlinePlay.type = 'button';
+    inlinePlay.setAttribute('aria-label', state.playing ? 'Пауза' : 'Играть');
+    icon(state.playing ? 'pause' : 'play_arrow', inlinePlay).classList.add('ph-fill');
+    inlinePlay.onclick = (event) => {
+      event.stopPropagation();
+      togglePlay();
+    };
+
+    const progressWrap = el('div', 'music-progress-wrap', null, main);
+    const bar = el('div', 'widget-bar', null, progressWrap);
+    const fill = el('div', 'widget-bar-fill', null, bar);
+    fill.style.width = Math.min(100, (state.progress / track.duration) * 100) + '%';
+    const times = el('div', 'music-times', null, progressWrap);
+    el('span', '', formatTrackTime(state.progress), times);
+    el('span', '', formatTrackTime(track.duration), times);
+
+    const controls = el('div', 'music-controls', null, main);
+    const prevButton = el('button', 'music-control-btn', null, controls);
+    prevButton.type = 'button';
+    prevButton.setAttribute('aria-label', 'Предыдущий трек');
+    icon('skip_previous', prevButton);
+    prevButton.onclick = (event) => {
+      event.stopPropagation();
+      skip(-1);
+    };
+    const playButton = el('button', 'music-play-btn', null, controls);
+    playButton.type = 'button';
+    playButton.setAttribute('aria-label', state.playing ? 'Пауза' : 'Играть');
+    icon(state.playing ? 'pause' : 'play_arrow', playButton).classList.add('ph-fill');
+    playButton.onclick = (event) => {
+      event.stopPropagation();
+      togglePlay();
+    };
+    const nextButton = el('button', 'music-control-btn', null, controls);
+    nextButton.type = 'button';
+    nextButton.setAttribute('aria-label', 'Следующий трек');
+    icon('skip_next', nextButton);
+    nextButton.onclick = (event) => {
+      event.stopPropagation();
+      skip(1);
+    };
+
+    const visualizer = el('div', 'music-visualizer', null, main);
+    for (let i = 0; i < 5; i++) el('span', '', null, visualizer);
+    visualizer.setAttribute('aria-hidden', 'true');
+  }
+
   function renderWidgetContent(type, widgetEl) {
     if (type === 'clock') buildClockWidgetContent(widgetEl);
     else if (type === 'battery') buildBatteryWidgetContent(widgetEl);
     else if (type === 'memory') buildMemoryWidgetContent(widgetEl);
     else if (type === 'calendar') buildCalendarWidgetContent(widgetEl);
+    else if (type === 'music') buildMusicWidgetContent(widgetEl);
   }
 
   function updateBatteryWidgets() {
@@ -1559,6 +1693,11 @@ window.PuUI = (() => {
         if (event.key === 'Enter') advance();
       };
     }
+
+    intro.animate([
+      { opacity: 0, transform: 'translateY(14px)' },
+      { opacity: 1, transform: 'none' },
+    ], { duration: 320, easing: 'ease-out' });
   }
 
   function showScreen(nextState) {
@@ -1648,6 +1787,7 @@ window.PuUI = (() => {
   function hidePhone() {
     osEl.classList.remove('open');
     osEl.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('os-open');
     if (window.Phone3D) window.Phone3D.setRenderingPaused(false);
     if (screenState === 'on') showScreen('lock');
   }
@@ -1814,6 +1954,7 @@ window.PuUI = (() => {
           window.Phone3D.setScreenOn(false);
           window.Phone3D.setRenderingPaused(false);
         }
+        document.body.classList.remove('os-open');
         osEl.classList.remove('open');
         osEl.setAttribute('aria-hidden', 'true');
         syncStatusBar();
@@ -1859,6 +2000,7 @@ window.PuUI = (() => {
   byId('power-screen').onclick = () => {
     osEl.classList.add('open');
     osEl.removeAttribute('aria-hidden');
+    document.body.classList.add('os-open');
     if (window.Phone3D) window.Phone3D.setRenderingPaused(true);
     screenEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600 });
     if (screenState === 'off') {
