@@ -29,6 +29,7 @@ class PuUIActivity : AppCompatActivity() {
         hideSystemBars()
 
         webView = findViewById(R.id.webView)
+        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
         webProgress = findViewById(R.id.webProgress)
 
         webView.settings.apply {

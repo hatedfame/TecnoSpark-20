@@ -27,6 +27,19 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -50,7 +63,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -58,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -122,9 +138,18 @@ class MainActivity : ComponentActivity() {
                 ),
             ) {
                 LoaderBackground {
-                    when (screen) {
-                        Screen.SPLASH -> SplashScreen()
-                        Screen.CHANGELOG -> ChangelogScreen()
+                    AnimatedContent(
+                        targetState = screen,
+                        transitionSpec = {
+                            (fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 8 }) togetherWith
+                                (fadeOut(tween(200)) + slideOutVertically(tween(200)) { -it / 8 })
+                        },
+                        label = "screen",
+                    ) { targetScreen ->
+                        when (targetScreen) {
+                            Screen.SPLASH -> SplashScreen()
+                            Screen.CHANGELOG -> ChangelogScreen()
+                        }
                     }
                 }
             }
@@ -415,10 +440,33 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun SplashScreen() {
+        var appeared by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { appeared = true }
+        val entrance by animateFloatAsState(
+            targetValue = if (appeared) 1f else 0f,
+            animationSpec = tween(500),
+            label = "entrance",
+        )
+        val infiniteTransition = rememberInfiniteTransition(label = "logoPulse")
+        val logoScale by infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.05f,
+            animationSpec = infiniteRepeatable(tween(2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "logoScale",
+        )
+        val animatedDownloadFraction by animateFloatAsState(
+            targetValue = downloadFraction ?: 0f,
+            animationSpec = tween(300),
+            label = "downloadProgress",
+        )
         Column(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
+                .graphicsLayer {
+                    alpha = entrance
+                    translationY = (1f - entrance) * 48f
+                }
                 .padding(horizontal = 24.dp, vertical = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -438,6 +486,10 @@ class MainActivity : ComponentActivity() {
                     contentDescription = "Логотип PuUI",
                     modifier = Modifier
                         .size(92.dp)
+                        .graphicsLayer {
+                            scaleX = logoScale
+                            scaleY = logoScale
+                        }
                         .clip(RoundedCornerShape(24.dp)),
                 )
 
@@ -489,7 +541,7 @@ class MainActivity : ComponentActivity() {
                 if (fraction != null) {
                     Spacer(Modifier.height(12.dp))
                     LinearProgressIndicator(
-                        progress = { fraction },
+                        progress = { animatedDownloadFraction },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(8.dp)
