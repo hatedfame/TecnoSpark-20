@@ -127,6 +127,7 @@ def transpile_expr(expr, var_to_id):
     expr = re.sub(r'([\w.\[\]()]+)\.toFloat\(\)', r'parseFloat(\1)', expr)
     expr = re.sub(r'([\w.\[\]()]+)\.toString\(\)', r'String(\1)', expr)
     expr = re.sub(r'String\.valueOf\(([^()]*)\)', r'String(\1)', expr)
+    expr = re.sub(r'new\s+\w+\[\]\{([^}]*)\}', r'[\1]', expr)
     expr = re.sub(r'([\w.\[\]()]+)\.equals\(([^()]*)\)', r'(\1 === \2)', expr)
     for var, view_id in var_to_id.items():
         expr = re.sub(rf'\b{re.escape(var)}\.text\b', f"views['{view_id}'].textContent", expr)
@@ -180,7 +181,7 @@ def transpile_body(body, var_to_id, unsupported, source_name, handler_name):
         if decl_typed:
             lines.append(f"let {decl_typed.group(1)};")
             continue
-        java_decl = re.match(r'(?:int|long|double|float|boolean|String|char)\s+(\w+)\s*=\s*(.+?);?$', line)
+        java_decl = re.match(r'(?:final\s+)?(?:int|long|double|float|boolean|String|char)(?:\s*\[\s*\])?\s+(\w+)(?:\s*\[\s*\])?\s*=\s*(.+?);?$', line)
         if java_decl:
             lines.append(f"let {java_decl.group(1)} = {transpile_expr(java_decl.group(2), var_to_id)};")
             continue

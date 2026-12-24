@@ -130,6 +130,7 @@ window.PuUI = (() => {
     wifi_tethering: 'broadcast',
     calculate: 'calculator',
     image: 'image',
+    upload: 'upload',
   };
 
   function icon(name, parent) {
@@ -1577,6 +1578,9 @@ window.PuUI = (() => {
     const homeApps = el('div', 'home-apps', null, homeScreen);
     if (apps.claude) appButton(apps.claude, homeApps);
     if (apps.settings) appButton(apps.settings, homeApps);
+    Object.values(apps).forEach((app) => {
+      if (app.converted) appButton(app, homeApps);
+    });
 
     el('div', 'home-hint', 'Удерживайте пустое место - настройка · Вверх - приложения · Вниз от часов - шторка', homeScreen);
     updateClocks();

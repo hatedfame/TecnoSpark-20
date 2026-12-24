@@ -3162,6 +3162,43 @@
   font-size: 15px;
 }
 
+.apk-converter {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.apk-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 28px 18px;
+  border: 2px dashed color-mix(in srgb, var(--pri) 55%, transparent);
+  border-radius: 28px;
+  background: var(--con2);
+  text-align: center;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.apk-dropzone.dragging {
+  border-color: var(--pri);
+  background: color-mix(in srgb, var(--pri) 18%, transparent);
+}
+
+.apk-dropzone .ph {
+  font-size: 36px;
+  color: var(--pri);
+}
+
+.apk-status {
+  min-height: 22px;
+  font-size: 14px;
+  opacity: 0.85;
+}
+
 @media (prefers-reduced-motion: reduce) {
   #os button,
   #app-drawer,
