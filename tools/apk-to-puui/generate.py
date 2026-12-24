@@ -557,6 +557,8 @@ def generate_app(app, handlers, logic_report):
             handler_lines = [f'pressCalcButton({js_string(text.strip())});']
         elif ref in handlers:
             handler_lines = handlers[ref]
+        elif tag in ('Button', 'ImageButton') and re.search(r'Запустить|Открыть|Пуск', text):
+            handler_lines = ['ui.open();']
         if handler_lines:
             lines.append(f"{indent}{var}.onclick = () => {{")
             for handler_line in handler_lines:

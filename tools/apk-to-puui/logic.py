@@ -115,7 +115,12 @@ def choose_layout(app, sources):
     if calculator_layout:
         return calculator_layout
 
-    return max(layouts, key=lambda name: len(list(walk_nodes(layouts[name]))))
+    own_layouts = {
+        name: node for name, node in layouts.items()
+        if not name.startswith(('abc_', 'mtrl_', 'm3_', 'material_', 'design_', 'notification_', 'select_dialog', 'alert_dialog', 'custom_dialog', 'tooltip'))
+    }
+    candidates = own_layouts or layouts
+    return max(candidates, key=lambda name: len(list(walk_nodes(candidates[name]))))
 
 
 def transpile_expr(expr, var_to_id):
@@ -248,14 +253,30 @@ def parse_dex_structure(data):
             'type': types[_dex_u16(data, base + 2)] if _dex_u16(data, base + 2) < len(types) else '',
             'name': strings[_dex_u32(data, base + 4)] if _dex_u32(data, base + 4) < len(strings) else '',
         })
+    protos = []
+    for i in range(_dex_u32(data, 72)):
+        base = _dex_u32(data, 76) + i * 12
+        params = []
+        if base + 12 <= len(data):
+            params_off = _dex_u32(data, base + 8)
+            if params_off and params_off + 4 <= len(data):
+                for k in range(_dex_u32(data, params_off)):
+                    param_at = params_off + 4 + k * 2
+                    if param_at + 2 > len(data):
+                        break
+                    type_idx = _dex_u16(data, param_at)
+                    params.append(types[type_idx] if type_idx < len(types) else '')
+        protos.append(params)
     methods = []
     for i in range(_dex_u32(data, 88)):
         base = _dex_u32(data, 92) + i * 8
         class_idx = _dex_u16(data, base)
+        proto_idx = _dex_u16(data, base + 2)
         name_idx = _dex_u32(data, base + 4)
         methods.append({
             'class_name': types[class_idx] if class_idx < len(types) else '',
             'name': strings[name_idx] if name_idx < len(strings) else '',
+            'params': protos[proto_idx] if proto_idx < len(protos) else [],
         })
     classes = []
     for ci in range(_dex_u32(data, 96)):
@@ -304,21 +325,21 @@ def parse_dex_structure(data):
                 read_uleb()
                 code_off = read_uleb()
                 info = methods[method_idx] if method_idx < len(methods) else {}
-                class_methods.append({'name': info.get('name', ''), 'class_name': info.get('class_name', ''), 'code_off': code_off})
+                class_methods.append({'name': info.get('name', ''), 'class_name': info.get('class_name', ''), 'code_off': code_off, 'params': info.get('params', [])})
             method_idx = 0
             for _ in range(virtual_methods):
                 method_idx += read_uleb()
                 read_uleb()
                 code_off = read_uleb()
                 info = methods[method_idx] if method_idx < len(methods) else {}
-                class_methods.append({'name': info.get('name', ''), 'class_name': info.get('class_name', ''), 'code_off': code_off})
+                class_methods.append({'name': info.get('name', ''), 'class_name': info.get('class_name', ''), 'code_off': code_off, 'params': info.get('params', [])})
         classes.append({
             'type': types[class_idx] if class_idx < len(types) else '',
             'interfaces': interfaces,
             'methods': class_methods,
             'fields': class_fields,
         })
-    return {'strings': strings, 'types': types, 'fields': fields, 'methods': methods, 'classes': classes}
+    return {'strings': strings, 'types': types, 'fields': fields, 'methods': methods, 'classes': classes, 'protos': protos}
 
 
 def _find_dex_method(dex, class_name, method_name):
@@ -341,7 +362,7 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None, initia
     regs_size = u16(code_off)
     insns_size = u32(code_off + 12)
     insns_at = code_off + 16
-    regs = [None] * regs_size
+    regs = [None] * (regs_size + 512)
     if initial_args:
         params_start = max(0, regs_size - len(initial_args))
         for index, arg in enumerate(initial_args):
@@ -505,11 +526,11 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None, initia
 
     def instruction_length_at(at_pc):
         opcode = u16(insns_at + at_pc * 2) & 0xFF
-        if (0x6E <= opcode <= 0x72) or (0x74 <= opcode <= 0x78):
+        if (0x6E <= opcode <= 0x72) or (0x74 <= opcode <= 0x78) or opcode in (0xBA, 0xFA, 0xFC):
             return 3
         if opcode in (0x14, 0x17, 0x18, 0x24, 0x25, 0x2A):
             return 3
-        if opcode in (0x13, 0x15, 0x16, 0x1A, 0x1B, 0x1C, 0x1F, 0x22, 0x23, 0x29, 0x02, 0x03) or \
+        if opcode in (0x13, 0x15, 0x16, 0x1A, 0x1B, 0x1C, 0x1F, 0x22, 0x23, 0x29, 0x02, 0x03, 0x05, 0x06, 0x08, 0x09) or \
                 (0x32 <= opcode <= 0x3D) or (0x44 <= opcode <= 0x51) or (0x52 <= opcode <= 0x5F) or \
                 (0x60 <= opcode <= 0x6A) or (0xD8 <= opcode <= 0xDF):
             return 2
@@ -641,13 +662,13 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None, initia
             type_idx = u16(insns_at + (pc + 1) * 2)
             regs[aa] = {'t': 'object', 'type': dex['types'][type_idx] if type_idx < len(dex['types']) else ''}
             pc += 2
-        elif op == 0x01:
+        elif op in (0x01, 0x04, 0x07):
             regs[(unit >> 8) & 0xF] = regs[(unit >> 12) & 0xF]
             pc += 1
-        elif op == 0x02:
+        elif op in (0x02, 0x05, 0x08):
             regs[aa] = regs[u16(insns_at + (pc + 1) * 2) & 0xFF]
             pc += 2
-        elif op == 0x03:
+        elif op in (0x03, 0x06, 0x09):
             regs[aa] = regs[u16(insns_at + (pc + 1) * 2)]
             pc += 2
         elif op in (0x0A, 0x0B, 0x0C):
@@ -820,7 +841,10 @@ def extract_dex_handlers(app, tree):
                     continue
                 if method['name'] not in ('onCreate', 'onCreateView', 'onViewCreated', '<init>'):
                     continue
-                analyzed = analyze_dex_method(dex_data, dex, method['code_off'], res_id_to_ref, None)
+                try:
+                    analyzed = analyze_dex_method(dex_data, dex, method['code_off'], res_id_to_ref, None)
+                except Exception:
+                    continue
                 registrations.extend(analyzed['listeners'])
         captures_by_type = {}
         for registration in registrations:
@@ -845,7 +869,10 @@ def extract_dex_handlers(app, tree):
             on_click = next((method for method in cls['methods'] if method['name'] == 'onClick' and method['code_off']), None)
             if not on_click:
                 continue
-            analyzed = analyze_dex_method(dex_data, dex, on_click['code_off'], res_id_to_ref, captures_by_type.get(cls['type']))
+            try:
+                analyzed = analyze_dex_method(dex_data, dex, on_click['code_off'], res_id_to_ref, captures_by_type.get(cls['type']))
+            except Exception:
+                continue
             if analyzed['unsupported'] or not analyzed['statements']:
                 continue
             for registration in registrations:
@@ -863,9 +890,504 @@ def extract_dex_handlers(app, tree):
     return handlers
 
 
+def _build_compose_tree_v2(app):
+    resources = app.get('resources') or {}
+    best_tree = None
+    best_score = -1
+    for dex_data in app.get('dex_bytes') or []:
+        try:
+            dex = parse_dex_structure(dex_data)
+        except Exception:
+            continue
+        is_compose = any('androidx/compose/' in value for value in dex['strings']) or \
+            any('$$ExternalSyntheticLambda' in cls['type'] for cls in dex['classes'])
+        if not is_compose:
+            continue
+
+        def instruction_length(at_pc, base_at):
+            opcode = _dex_u16(dex_data, base_at + at_pc * 2) & 0xFF
+            if (0x6E <= opcode <= 0x72) or (0x74 <= opcode <= 0x78) or opcode in (0xBA, 0xFA, 0xFC):
+                return 3
+            if opcode in (0x14, 0x17, 0x18, 0x24, 0x25, 0x2A):
+                return 3
+            if opcode in (0x13, 0x15, 0x16, 0x1A, 0x1B, 0x1C, 0x1F, 0x22, 0x23, 0x29, 0x02, 0x03, 0x05, 0x06, 0x08, 0x09) or \
+                    (0x32 <= opcode <= 0x3D) or (0x44 <= opcode <= 0x51) or (0x52 <= opcode <= 0x5F) or \
+                    (0x60 <= opcode <= 0x6A) or (0xD8 <= opcode <= 0xDF):
+                return 2
+            return 1
+
+        def find_invoke_method(lambda_abs):
+            if not lambda_abs or lambda_abs.get('t') != 'object':
+                return None
+            cls = next((item for item in dex['classes'] if item['type'] == lambda_abs.get('type')), None)
+            if not cls:
+                return None
+            invokes = [method for method in cls['methods'] if method['name'] == 'invoke' and method['code_off']]
+            with_composer = next((method for method in invokes if 'Landroidx/compose/runtime/Composer;' in (method.get('params') or [])), None)
+            if with_composer:
+                return with_composer
+            if invokes:
+                return invokes[-1]
+            return next((method for method in cls['methods'] if method['code_off']), None)
+
+        def scan_compose_method(method, depth, seen_methods):
+            if not method or not method.get('code_off') or depth > 6 or id(method) in seen_methods:
+                return []
+            seen_methods.add(id(method))
+            nodes = []
+            code_off = method['code_off']
+            insns_at = code_off + 16
+            insns_size = _dex_u32(dex_data, code_off + 12)
+            regs_size = _dex_u16(dex_data, code_off)
+            regs = [None] * (regs_size + 512)
+            pending = [None]
+
+            def handle_compose_invoke(method_ref, args, out_nodes, current_depth, current_seen):
+                if not method_ref:
+                    pending[0] = {'t': 'unknown'}
+                    return
+                method_name = method_ref.get('name', '')
+                class_name = method_ref.get('class_name', '')
+                if 'ComposableLambdaKt' in class_name:
+                    pending[0] = next((arg for arg in args if arg and arg.get('t') == 'object'), {'t': 'unknown'})
+                    return
+                if method_name == 'painterResource' and args and args[0] and args[0].get('t') == 'int':
+                    pending[0] = {'t': 'painter', 'resId': args[0]['v']}
+                    return
+                if 'TextKt' in class_name and method_name.startswith('Text'):
+                    text_arg = next((arg for arg in args if arg and arg.get('t') == 'string'), None)
+                    if text_arg:
+                        out_nodes.append({
+                            'tag': 'TextView',
+                            'attrs': {'text': text_arg['v'], 'layout_width': 'match_parent', 'layout_height': 'wrap_content'},
+                            'children': [],
+                        })
+                    pending[0] = None
+                    return
+                if 'ButtonKt' in class_name and 'Button' in method_name:
+                    label = 'Кнопка'
+                    extra_nodes = []
+                    lambda_method = None
+                    for arg_index in range(len(args) - 1, -1, -1):
+                        candidate = find_invoke_method(args[arg_index])
+                        if candidate:
+                            lambda_method = candidate
+                            break
+                    if lambda_method:
+                        child_nodes = scan_compose_method(lambda_method, current_depth + 1, set(current_seen))
+                        first_text = next((node for node in child_nodes if node['tag'] == 'TextView'), None)
+                        if first_text:
+                            label = first_text['attrs']['text']
+                        extra_nodes = [node for node in child_nodes if node is not first_text]
+                    out_nodes.append({
+                        'tag': 'Button',
+                        'attrs': {'text': label, 'layout_width': 'match_parent', 'layout_height': 'wrap_content'},
+                        'children': [],
+                    })
+                    out_nodes.extend(extra_nodes)
+                    pending[0] = None
+                    return
+                if 'ImageKt' in class_name and method_name == 'Image':
+                    painter_arg = next((arg for arg in args if arg and arg.get('t') == 'painter'), None)
+                    if painter_arg:
+                        info = resources.get(painter_arg['resId'] & 0xFFFFFFFF)
+                        if info and info.get('type') == 'drawable':
+                            out_nodes.append({
+                                'tag': 'ImageView',
+                                'attrs': {'src': '@drawable/' + info['name'], 'layout_width': 'wrap_content', 'layout_height': 'wrap_content'},
+                                'children': [],
+                            })
+                    pending[0] = None
+                    return
+                if 'LayoutKt' in class_name and method_name in ('Column', 'Row', 'Box'):
+                    child_nodes = []
+                    lambda_method = None
+                    for arg_index in range(len(args) - 1, -1, -1):
+                        candidate = find_invoke_method(args[arg_index])
+                        if candidate:
+                            lambda_method = candidate
+                            break
+                    if lambda_method:
+                        child_nodes = scan_compose_method(lambda_method, current_depth + 1, set(current_seen))
+                    out_nodes.append({
+                        'tag': 'LinearLayout',
+                        'attrs': {
+                            'orientation': 'horizontal' if method_name == 'Row' else 'vertical',
+                            'layout_width': 'match_parent',
+                            'layout_height': 'wrap_content',
+                        },
+                        'children': child_nodes,
+                    })
+                    pending[0] = None
+                    return
+                if method_name == 'invoke' and args and args[0] and args[0].get('t') == 'object':
+                    delegated = find_invoke_method(args[0])
+                    if delegated:
+                        child_nodes = scan_compose_method(delegated, current_depth + 1, set(current_seen))
+                        out_nodes.extend(child_nodes)
+                        pending[0] = None
+                        return
+                if method_name.startswith('getLambda-') and 'ComposableSingletons' in class_name:
+                    lambda_match = re.match(r'getLambda-(\d+)', method_name)
+                    if lambda_match:
+                        candidate = {'t': 'object', 'type': class_name.rstrip(';') + '$lambda-' + lambda_match.group(1) + '$1;'}
+                        if find_invoke_method(candidate):
+                            pending[0] = candidate
+                            return
+                if method_name[:1].isupper() and not class_name.startswith('Landroidx/') and not class_name.startswith('Lkotlin/'):
+                    target_method = _find_dex_method(dex, class_name, method_name)
+                    if target_method and target_method['code_off']:
+                        child_nodes = scan_compose_method(target_method, current_depth + 1, set(current_seen))
+                        out_nodes.extend(child_nodes)
+                        pending[0] = None
+                        return
+                pending[0] = {'t': 'unknown'}
+
+            pc = 0
+            while pc < insns_size:
+                unit = _dex_u16(dex_data, insns_at + pc * 2)
+                op = unit & 0xFF
+                aa = (unit >> 8) & 0xFF
+                if op == 0x12:
+                    lit = (unit >> 12) & 0xF
+                    if lit & 8:
+                        lit -= 16
+                    regs[(unit >> 8) & 0xF] = {'t': 'int', 'v': lit}
+                    pc += 1
+                elif op == 0x13:
+                    regs[aa] = {'t': 'int', 'v': struct.unpack_from('<h', dex_data, insns_at + (pc + 1) * 2)[0]}
+                    pc += 2
+                elif op == 0x14:
+                    regs[aa] = {'t': 'int', 'v': struct.unpack_from('<i', dex_data, insns_at + (pc + 1) * 2)[0]}
+                    pc += 3
+                elif op == 0x1A:
+                    string_idx = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    regs[aa] = {'t': 'string', 'v': dex['strings'][string_idx] if string_idx < len(dex['strings']) else ''}
+                    pc += 2
+                elif op == 0x22:
+                    type_idx = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    regs[aa] = {'t': 'object', 'type': dex['types'][type_idx] if type_idx < len(dex['types']) else ''}
+                    pc += 2
+                elif op in (0x01, 0x04, 0x07):
+                    regs[(unit >> 8) & 0xF] = regs[(unit >> 12) & 0xF]
+                    pc += 1
+                elif op in (0x02, 0x05, 0x08):
+                    src_index = _dex_u16(dex_data, insns_at + (pc + 1) * 2) & 0xFF
+                    regs[aa] = regs[src_index] if src_index < regs_size else None
+                    pc += 2
+                elif op in (0x03, 0x06, 0x09):
+                    src_index = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    regs[aa] = regs[src_index] if src_index < regs_size else None
+                    pc += 2
+                elif op in (0x0A, 0x0B, 0x0C):
+                    regs[aa] = pending[0]
+                    pc += 1
+                elif 0x6E <= op <= 0x72:
+                    word_count = (aa >> 4) & 0xF
+                    fifth_reg = aa & 0xF
+                    method_idx = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    unit2 = _dex_u16(dex_data, insns_at + (pc + 2) * 2)
+                    reg_nibbles = [unit2 & 0xF, (unit2 >> 4) & 0xF, (unit2 >> 8) & 0xF, (unit2 >> 12) & 0xF, fifth_reg]
+                    args = [regs[reg] if reg < len(regs) else None for reg in reg_nibbles[:word_count]]
+                    method_ref = dex['methods'][method_idx] if method_idx < len(dex['methods']) else None
+                    handle_compose_invoke(method_ref, args, nodes, depth, seen_methods)
+                    pc += 3
+                elif 0x74 <= op <= 0x78:
+                    word_count = aa & 0xFF
+                    method_idx = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    first_reg = _dex_u16(dex_data, insns_at + (pc + 2) * 2)
+                    args = [regs[first_reg + k] if first_reg + k < regs_size else None for k in range(word_count)]
+                    method_ref = dex['methods'][method_idx] if method_idx < len(dex['methods']) else None
+                    handle_compose_invoke(method_ref, args, nodes, depth, seen_methods)
+                    pc += 3
+                elif op in (0x0E, 0x0F, 0x11):
+                    pc += 1
+                else:
+                    pc += instruction_length(pc, insns_at)
+            return nodes
+
+        main_class = next((cls for cls in dex['classes'] if re.search(r'MainActivity;$', cls['type'])), None)
+        entry_method = None
+        if main_class:
+            entry_method = next((method for method in main_class['methods'] if method['name'] == 'SplashScreen' and method['code_off']), None)
+        if not entry_method:
+            for cls in dex['classes']:
+                entry_method = next((method for method in cls['methods'] if method['name'] == 'SplashScreen' and method['code_off']), None)
+                if entry_method:
+                    break
+        if not entry_method:
+            continue
+        child_nodes = scan_compose_method(entry_method, 0, set())
+        if not child_nodes:
+            continue
+        used_texts = set()
+
+        def collect_used_texts(nodes_list):
+            for node in nodes_list:
+                if node['tag'] == 'TextView':
+                    used_texts.add(node['attrs'].get('text'))
+                collect_used_texts(node.get('children') or [])
+
+        collect_used_texts(child_nodes)
+        label_candidates = []
+        for cls in dex['classes']:
+            for method in cls['methods']:
+                if not method['code_off'] or not method['name'].startswith('SplashScreen$lambda'):
+                    continue
+                lambda_nodes = scan_compose_method(method, 1, set())
+
+                def collect_texts(nodes_list):
+                    for node in nodes_list:
+                        if node['tag'] == 'TextView' and node['attrs'].get('text') and node['attrs']['text'] not in used_texts and node['attrs']['text'] not in label_candidates:
+                            label_candidates.append(node['attrs']['text'])
+                        collect_texts(node.get('children') or [])
+
+                collect_texts(lambda_nodes)
+        candidate_index = [0]
+
+        def assign_fallback_labels(nodes_list):
+            for node in nodes_list:
+                if node['tag'] == 'Button' and node['attrs'].get('text') == 'Кнопка' and candidate_index[0] < len(label_candidates):
+                    node['attrs']['text'] = label_candidates[candidate_index[0]]
+                    candidate_index[0] += 1
+                assign_fallback_labels(node.get('children') or [])
+
+        assign_fallback_labels(child_nodes)
+        score = len([node for node in child_nodes if node['tag'] == 'Button']) * 3 + len([node for node in child_nodes if node['tag'] == 'TextView'])
+        if score > best_score:
+            best_score = score
+            best_tree = {
+                'tag': 'LinearLayout',
+                'attrs': {'orientation': 'vertical', 'layout_width': 'match_parent', 'layout_height': 'match_parent', 'padding': '20dp'},
+                'children': child_nodes[:40],
+            }
+    return best_tree
+
+
+def _build_compose_heuristic_tree(app):
+    resources = app.get('resources') or {}
+    best_tree = None
+    best_score = -1
+    for dex_data in app.get('dex_bytes') or []:
+        try:
+            dex = parse_dex_structure(dex_data)
+        except Exception:
+            continue
+        is_compose = any('androidx/compose/' in value for value in dex['strings']) or \
+            any('$$ExternalSyntheticLambda' in cls['type'] for cls in dex['classes'])
+        if not is_compose:
+            continue
+
+        def instruction_length(at_pc, base_at):
+            opcode = _dex_u16(dex_data, base_at + at_pc * 2) & 0xFF
+            if (0x6E <= opcode <= 0x72) or (0x74 <= opcode <= 0x78) or opcode in (0xBA, 0xFA, 0xFC):
+                return 3
+            if opcode in (0x14, 0x17, 0x18, 0x24, 0x25, 0x2A):
+                return 3
+            if opcode in (0x13, 0x15, 0x16, 0x1A, 0x1B, 0x1C, 0x1F, 0x22, 0x23, 0x29, 0x02, 0x03, 0x05, 0x06, 0x08, 0x09) or \
+                    (0x32 <= opcode <= 0x3D) or (0x44 <= opcode <= 0x51) or (0x52 <= opcode <= 0x5F) or \
+                    (0x60 <= opcode <= 0x6A) or (0xD8 <= opcode <= 0xDF):
+                return 2
+            return 1
+
+        def scan_method(method):
+            events = []
+            code_off = method['code_off']
+            regs_size = _dex_u16(dex_data, code_off)
+            insns_size = _dex_u32(dex_data, code_off + 12)
+            insns_at = code_off + 16
+            regs = [None] * (regs_size + 512)
+            pending = None
+            pc = 0
+            while pc < insns_size:
+                unit = _dex_u16(dex_data, insns_at + pc * 2)
+                op = unit & 0xFF
+                aa = (unit >> 8) & 0xFF
+                if op == 0x12:
+                    lit = (unit >> 12) & 0xF
+                    if lit & 8:
+                        lit -= 16
+                    regs[(unit >> 8) & 0xF] = {'t': 'int', 'v': lit}
+                    pc += 1
+                elif op == 0x13:
+                    regs[aa] = {'t': 'int', 'v': struct.unpack_from('<h', dex_data, insns_at + (pc + 1) * 2)[0]}
+                    pc += 2
+                elif op == 0x14:
+                    regs[aa] = {'t': 'int', 'v': struct.unpack_from('<i', dex_data, insns_at + (pc + 1) * 2)[0]}
+                    pc += 3
+                elif op == 0x1A:
+                    string_idx = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    regs[aa] = {'t': 'string', 'v': dex['strings'][string_idx] if string_idx < len(dex['strings']) else ''}
+                    pc += 2
+                elif op in (0x01, 0x04, 0x07):
+                    regs[(unit >> 8) & 0xF] = regs[(unit >> 12) & 0xF]
+                    pc += 1
+                elif op in (0x02, 0x05, 0x08):
+                    regs[aa] = regs[_dex_u16(dex_data, insns_at + (pc + 1) * 2) & 0xFF]
+                    pc += 2
+                elif op in (0x03, 0x06, 0x09):
+                    src_index = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    regs[aa] = regs[src_index] if src_index < len(regs) else None
+                    pc += 2
+                elif op in (0x0A, 0x0B, 0x0C):
+                    regs[aa] = pending
+                    pc += 1
+                elif 0x6E <= op <= 0x72:
+                    word_count = (aa >> 4) & 0xF
+                    fifth_reg = aa & 0xF
+                    method_idx = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    unit2 = _dex_u16(dex_data, insns_at + (pc + 2) * 2)
+                    reg_nibbles = [unit2 & 0xF, (unit2 >> 4) & 0xF, (unit2 >> 8) & 0xF, (unit2 >> 12) & 0xF, fifth_reg]
+                    args = [regs[reg] if reg < len(regs) else None for reg in reg_nibbles[:word_count]]
+                    method_ref = dex['methods'][method_idx] if method_idx < len(dex['methods']) else None
+                    if method_ref:
+                        if method_ref['name'] == 'painterResource' and args and args[0] and args[0].get('t') == 'int':
+                            pending = {'t': 'painter', 'resId': args[0]['v']}
+                        elif 'TextKt' in method_ref['class_name'] and method_ref['name'].startswith('Text'):
+                            text_arg = next((arg for arg in args if arg and arg.get('t') == 'string'), None)
+                            if text_arg:
+                                events.append({'kind': 'text', 'value': text_arg['v']})
+                            pending = None
+                        elif 'ButtonKt' in method_ref['class_name'] and 'Button' in method_ref['name']:
+                            events.append({'kind': 'button'})
+                            pending = None
+                        elif 'ImageKt' in method_ref['class_name'] and method_ref['name'] == 'Image':
+                            painter_arg = next((arg for arg in args if arg and arg.get('t') == 'painter'), None)
+                            if painter_arg:
+                                events.append({'kind': 'image', 'resId': painter_arg['resId']})
+                            pending = None
+                        else:
+                            pending = {'t': 'unknown'}
+                    pc += 3
+                elif 0x74 <= op <= 0x78:
+                    word_count = aa & 0xFF
+                    method_idx = _dex_u16(dex_data, insns_at + (pc + 1) * 2)
+                    first_reg = _dex_u16(dex_data, insns_at + (pc + 2) * 2)
+                    method_ref = dex['methods'][method_idx] if method_idx < len(dex['methods']) else None
+                    args = [regs[first_reg + k] if first_reg + k < len(regs) else None for k in range(word_count)]
+                    if method_ref and 'TextKt' in method_ref['class_name'] and method_ref['name'].startswith('Text'):
+                        text_arg = next((arg for arg in args if arg and arg.get('t') == 'string'), None)
+                        if text_arg:
+                            events.append({'kind': 'text', 'value': text_arg['v']})
+                    elif method_ref and 'ButtonKt' in method_ref['class_name'] and 'Button' in method_ref['name']:
+                        events.append({'kind': 'button'})
+                    elif method_ref and 'ImageKt' in method_ref['class_name'] and method_ref['name'] == 'Image':
+                        painter_arg = next((arg for arg in args if arg and arg.get('t') == 'painter'), None)
+                        if painter_arg:
+                            events.append({'kind': 'image', 'resId': painter_arg['resId']})
+                    pc += 3
+                elif op in (0x0E, 0x0F, 0x11):
+                    break
+                else:
+                    pc += instruction_length(pc, insns_at)
+            return events
+
+        app_classes = [cls for cls in dex['classes'] if not cls['type'].startswith(('Landroidx/', 'Lkotlin/'))]
+        screen_methods = []
+        other_methods = []
+        for cls in app_classes:
+            for method in cls['methods']:
+                if not method['code_off']:
+                    continue
+                if 'Screen' in method['name']:
+                    screen_methods.append(method)
+                else:
+                    other_methods.append(method)
+        events = []
+        for method in screen_methods + other_methods:
+            try:
+                events.extend(scan_method(method))
+            except Exception:
+                continue
+        if not events:
+            continue
+
+        children = []
+        seen_texts = set()
+        pending_button = False
+
+        def flush_button(label):
+            children.append({
+                'tag': 'Button',
+                'attrs': {'text': label or 'Кнопка', 'layout_width': 'match_parent', 'layout_height': 'wrap_content'},
+                'children': [],
+            })
+
+        for event in events:
+            if event['kind'] == 'button':
+                if pending_button:
+                    flush_button('')
+                pending_button = True
+                continue
+            if event['kind'] == 'image':
+                info = resources.get(event['resId'])
+                if info and info.get('type') == 'drawable':
+                    if pending_button:
+                        flush_button('')
+                        pending_button = False
+                    children.append({
+                        'tag': 'ImageView',
+                        'attrs': {'src': '@drawable/' + info['name'], 'layout_width': 'wrap_content', 'layout_height': 'wrap_content'},
+                        'children': [],
+                    })
+                continue
+            if event['kind'] != 'text':
+                continue
+            value = event['value'].strip()
+            if len(value) < 2 or '/' in value or ';' in value or value.startswith('L'):
+                continue
+            if pending_button:
+                flush_button(value)
+                pending_button = False
+                seen_texts.add(value)
+                continue
+            if value in seen_texts:
+                continue
+            seen_texts.add(value)
+            children.append({
+                'tag': 'TextView',
+                'attrs': {'text': value, 'layout_width': 'match_parent', 'layout_height': 'wrap_content'},
+                'children': [],
+            })
+        if pending_button:
+            flush_button('')
+        if not children:
+            continue
+        score = sum(3 if child['tag'] == 'Button' else 1 if child['tag'] == 'TextView' else 0 for child in children)
+        if score > best_score:
+            best_score = score
+            best_tree = {
+                'tag': 'LinearLayout',
+                'attrs': {'orientation': 'vertical', 'layout_width': 'match_parent', 'layout_height': 'match_parent', 'padding': '20dp'},
+                'children': children[:40],
+            }
+    return best_tree
+
+
+def build_compose_tree(app):
+    tree = _build_compose_tree_v2(app)
+    if tree is not None:
+        return tree
+    return _build_compose_heuristic_tree(app)
+
+
 def analyze_sources(app):
     sources = read_sources(app.get('sources', []))
     layout_name = choose_layout(app, sources)
+    if app.get('dex_bytes'):
+        compose_tree = build_compose_tree(app)
+        if compose_tree:
+            current_layout = app['layouts'].get(layout_name) if layout_name else None
+            has_webview = current_layout and any(node['tag'] == 'WebView' for node in walk_nodes(current_layout))
+            looks_library = bool(layout_name) and layout_name.startswith(('abc_', 'mtrl_', 'm3_', 'material_', 'design_', 'notification_', 'select_dialog', 'alert_dialog', 'custom_dialog', 'tooltip'))
+            main_activity = next((item for item in app['manifest'].get('activities', []) if item.get('main')), None)
+            matched_activity = False
+            if main_activity and main_activity.get('name'):
+                snake = re.sub(r'(?<!^)(?=[A-Z])', '_', main_activity['name'].rsplit('.', 1)[-1]).lower()
+                matched_activity = layout_name in (f'activity_{snake}', snake, 'main', 'activity_main')
+            if not current_layout or has_webview or looks_library or not matched_activity:
+                app['layouts']['__compose__'] = compose_tree
+                layout_name = '__compose__'
     report = {
         'layout': layout_name,
         'logic_source': 'none',
