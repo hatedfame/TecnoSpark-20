@@ -1176,13 +1176,16 @@ window.PuUI = (() => {
     parent.classList.toggle('playing', !!state.playing);
 
     const main = el('div', 'music-widget-main', null, parent);
-    const row = el('div', 'music-row', null, main);
-    const cover = el('div', 'music-cover', null, row);
+    const cover = el('div', 'music-cover', null, main);
     cover.style.background = track.gradient;
     icon('music_note', cover);
-    const meta = el('div', 'music-meta', null, row);
+    const side = el('div', 'music-side', null, main);
+    const meta = el('div', 'music-meta', null, side);
     el('div', 'music-title', track.title, meta);
     el('div', 'music-artist', track.artist, meta);
+    const visualizer = el('div', 'music-visualizer', null, meta);
+    for (let i = 0; i < 5; i++) el('span', '', null, visualizer);
+    visualizer.setAttribute('aria-hidden', 'true');
 
     const togglePlay = () => {
       state.playing = !state.playing;
@@ -1196,7 +1199,7 @@ window.PuUI = (() => {
       refreshMusicWidget(parent);
     };
 
-    const inlinePlay = el('button', 'music-play-btn music-play-btn--inline', null, row);
+    const inlinePlay = el('button', 'music-play-btn music-play-btn--inline', null, main);
     inlinePlay.type = 'button';
     inlinePlay.setAttribute('aria-label', state.playing ? 'Пауза' : 'Играть');
     icon(state.playing ? 'pause' : 'play_arrow', inlinePlay).classList.add('ph-fill');
@@ -1205,15 +1208,16 @@ window.PuUI = (() => {
       togglePlay();
     };
 
-    const progressWrap = el('div', 'music-progress-wrap', null, main);
+    const progressWrap = el('div', 'music-progress-wrap', null, side);
     const bar = el('div', 'widget-bar', null, progressWrap);
     const fill = el('div', 'widget-bar-fill', null, bar);
     fill.style.width = Math.min(100, (state.progress / track.duration) * 100) + '%';
+    el('span', 'music-progress-knob', null, fill);
     const times = el('div', 'music-times', null, progressWrap);
     el('span', '', formatTrackTime(state.progress), times);
     el('span', '', formatTrackTime(track.duration), times);
 
-    const controls = el('div', 'music-controls', null, main);
+    const controls = el('div', 'music-controls', null, side);
     const prevButton = el('button', 'music-control-btn', null, controls);
     prevButton.type = 'button';
     prevButton.setAttribute('aria-label', 'Предыдущий трек');
@@ -1238,10 +1242,6 @@ window.PuUI = (() => {
       event.stopPropagation();
       skip(1);
     };
-
-    const visualizer = el('div', 'music-visualizer', null, main);
-    for (let i = 0; i < 5; i++) el('span', '', null, visualizer);
-    visualizer.setAttribute('aria-hidden', 'true');
   }
 
   function renderWidgetContent(type, widgetEl) {
@@ -1645,7 +1645,7 @@ window.PuUI = (() => {
     { iconName: 'check', title: '', text: 'Все готово. Приятного пользования.', shapeClass: '' },
   ];
 
-  function renderIntro(stepIndex) {
+  function renderIntro(stepIndex, fromLeft = false) {
     mainEl.replaceChildren();
     const slide = introSlides[stepIndex];
     const name = load('name', '');
@@ -1694,10 +1694,26 @@ window.PuUI = (() => {
       };
     }
 
+    let introSwipeStartX = null;
+    intro.addEventListener('pointerdown', (event) => {
+      if (event.target.closest('button, input, textarea')) return;
+      introSwipeStartX = event.clientX;
+    });
+    intro.addEventListener('pointerup', (event) => {
+      if (introSwipeStartX == null) return;
+      const dx = event.clientX - introSwipeStartX;
+      introSwipeStartX = null;
+      if (dx < -60) advance();
+      else if (dx > 60 && stepIndex > 0) renderIntro(stepIndex - 1, true);
+    });
+    intro.addEventListener('pointercancel', () => {
+      introSwipeStartX = null;
+    });
+
     intro.animate([
-      { opacity: 0, transform: 'translateY(14px)' },
+      { opacity: 0, transform: 'translateX(' + (fromLeft ? '-56px' : '56px') + ')' },
       { opacity: 1, transform: 'none' },
-    ], { duration: 320, easing: 'ease-out' });
+    ], { duration: 340, easing: 'cubic-bezier(.32,.72,.24,1)' });
   }
 
   function showScreen(nextState) {
@@ -1843,6 +1859,12 @@ window.PuUI = (() => {
     if (longPressStart && Math.hypot(event.clientX - longPressStart.x, event.clientY - longPressStart.y) > 12) {
       clearTimeout(longPressTimer);
       longPressStart = null;
+    }
+    if (gesture && screenState === 'on' && !currentAppId && !drawerOpen && !homeEditMode && !gesture.shadeDrag &&
+        event.clientY - gesture.startY < -110) {
+      gesture = null;
+      openAppDrawer();
+      return;
     }
     if (!gesture) return;
 
