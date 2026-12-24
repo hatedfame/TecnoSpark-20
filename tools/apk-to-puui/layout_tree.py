@@ -77,6 +77,22 @@ def binary_element_to_node(element):
 
 
 def drawable_from_tree(node):
+    if node['tag'] in ('ripple', 'selector'):
+        items = [child for child in node['children'] if child['tag'] == 'item']
+        preferred = next((item for item in items if item['attrs'].get('state_pressed') == 'false'), items[0] if items else None)
+        if not preferred:
+            return None
+        shape_child = next((child for child in preferred['children'] if child['tag'] == 'shape'), None)
+        return drawable_from_tree(shape_child) if shape_child else None
+    if node['tag'] == 'layer-list':
+        items = [child for child in node['children'] if child['tag'] == 'item']
+        if not items:
+            return None
+        shape_child = next((child for child in items[-1]['children'] if child['tag'] == 'shape'), None)
+        return drawable_from_tree(shape_child) if shape_child else None
+    if node['tag'] == 'inset':
+        shape_child = next((child for child in node['children'] if child['tag'] == 'shape'), None)
+        return drawable_from_tree(shape_child) if shape_child else None
     if node['tag'] != 'shape':
         return None
     by_tag = {}
@@ -88,6 +104,7 @@ def drawable_from_tree(node):
         gradient = by_tag['gradient']
         return {
             'kind': 'gradient',
+            'gradient_type': gradient.get('type', 'linear'),
             'angle': gradient.get('angle', '0'),
             'start': gradient.get('startColor', ''),
             'end': gradient.get('endColor', ''),

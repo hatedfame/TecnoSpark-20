@@ -297,7 +297,7 @@ def parse_dex_structure(data):
             for _ in range(instance_fields):
                 field_idx += read_uleb()
                 read_uleb()
-                class_fields.append(fields[field_idx]['name'] if field_idx < len(fields) else '')
+                class_fields.append({'name': fields[field_idx]['name'], 'type': fields[field_idx]['type']} if field_idx < len(fields) else {'name': '', 'type': ''})
             method_idx = 0
             for _ in range(direct_methods):
                 method_idx += read_uleb()
@@ -331,7 +331,7 @@ def _find_dex_method(dex, class_name, method_name):
     return None
 
 
-def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
+def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None, initial_args=None, depth=0):
     def u16(offset):
         return _dex_u16(data, offset)
 
@@ -342,6 +342,19 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
     insns_size = u32(code_off + 12)
     insns_at = code_off + 16
     regs = [None] * regs_size
+    if initial_args:
+        params_start = max(0, regs_size - len(initial_args))
+        for index, arg in enumerate(initial_args):
+            if params_start + index < regs_size:
+                if arg:
+                    copied = dict(arg)
+                    if copied.get('parts') is not None:
+                        copied['parts'] = list(copied['parts'])
+                    if copied.get('captureArgs') is not None:
+                        copied['captureArgs'] = list(copied['captureArgs'])
+                    regs[params_start + index] = copied
+                else:
+                    regs[params_start + index] = arg
     statements = []
     listeners = []
     used_fields = set()
@@ -461,19 +474,15 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
         if method_name == 'valueOf':
             state['pending'] = {'t': 'expr', 'js': f"String({expr_js(args[0] if args else None)})"}
             return
-        if method_name.startswith('access$'):
-            accessor = _find_dex_method(dex, class_name, method_name)
-            if accessor and accessor['code_off']:
-                cache = dex.setdefault('_accessor_cache', {})
-                cache_key = class_name + '.' + method_name
-                if cache_key not in cache:
-                    cache[cache_key] = analyze_dex_method(data, dex, accessor['code_off'], res_id_to_ref, captures)
-                analyzed = cache[cache_key]
-                if not analyzed['unsupported']:
-                    statements.extend(analyzed['statements'])
-                    used_fields.update(analyzed['used_fields'])
-                    used_arrays.update(analyzed['used_arrays'])
-                    returned = analyzed['return_abstract']
+        if depth < 2 and method_name not in ('onCreate', 'onCreateView', 'onViewCreated'):
+            target_method = _find_dex_method(dex, class_name, method_name)
+            if target_method and target_method['code_off']:
+                analyzed_target = analyze_dex_method(data, dex, target_method['code_off'], res_id_to_ref, captures, args, depth + 1)
+                if not analyzed_target['unsupported']:
+                    statements.extend(analyzed_target['statements'])
+                    used_fields.update(analyzed_target['used_fields'])
+                    used_arrays.update(analyzed_target['used_arrays'])
+                    returned = analyzed_target['return_abstract']
                     if returned and returned.get('t') == 'fieldPlus':
                         returned = {'t': 'field', 'name': returned['name']}
                     state['pending'] = returned or {'t': 'unknown'}
@@ -577,15 +586,21 @@ def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
                 scan_pc += scan_len
             if goto_info:
                 statements.append(f'if ({cond_js}) {{')
-                block_stack.append({'phase': 'then', 'end_target': goto_info['goto_target'], 'goto_pc': goto_info['goto_pc'], 'else_target': target_pc, 'snapshot': clone_regs(regs)})
+                block_stack.append({'phase': 'then', 'end_target': goto_info['goto_target'], 'goto_pc': goto_info['goto_pc'], 'else_target': target_pc, 'snapshot': clone_regs(regs), 'cond_pc': pc, 'stmt_index': len(statements) - 1})
             else:
                 statements.append(f'if ({cond_js}) {{')
-                block_stack.append({'phase': 'thenNoElse', 'end_target': target_pc, 'snapshot': clone_regs(regs)})
+                block_stack.append({'phase': 'thenNoElse', 'end_target': target_pc, 'snapshot': clone_regs(regs), 'cond_pc': pc, 'stmt_index': len(statements) - 1})
             pc += 2
             continue
         if op in (0x28, 0x29, 0x2A):
             goto_target = pc + goto_offset_at(pc, op, unit)
             top_block = block_stack[-1] if block_stack else None
+            if top_block and top_block['phase'] == 'thenNoElse' and top_block.get('cond_pc') == goto_target:
+                stmt_idx = top_block['stmt_index']
+                statements[stmt_idx] = statements[stmt_idx].replace('if (', 'while (', 1)
+                block_stack.pop()
+                pc = top_block['end_target']
+                continue
             if top_block and top_block['phase'] == 'then' and pc == top_block['goto_pc']:
                 statements.append('} else {')
                 regs = clone_regs(top_block['snapshot'])
@@ -812,12 +827,16 @@ def extract_dex_handlers(app, tree):
             listener_class = next((cls for cls in dex['classes'] if cls['type'] == registration['type']), None)
             if not listener_class:
                 continue
-            capture_fields = [name for name in listener_class['fields'] if name != 'this$0']
+            outer_type = registration['type'].split('$')[0]
+            all_fields = listener_class['fields']
+            capture_fields = [field for field in all_fields if field['name'] != 'this$0' and not (field['name'] == 'f$0' and outer_type in field['type'])]
+            has_outer = len(capture_fields) != len(all_fields)
             captures = {}
-            for index, field_name in enumerate(capture_fields):
+            for index, field in enumerate(capture_fields):
                 args = registration.get('captureArgs') or []
-                if index + 1 < len(args) and args[index + 1] and args[index + 1].get('t') == 'view':
-                    captures[field_name] = args[index + 1]['resId']
+                arg_index = index + (1 if has_outer else 0)
+                if arg_index < len(args) and args[arg_index] and args[arg_index].get('t') == 'view':
+                    captures[field['name']] = args[arg_index]['resId']
             captures_by_type[registration['type']] = captures
         for cls in dex['classes']:
             is_listener = any('View$OnClickListener' in item for item in cls['interfaces']) or '$' in cls['type']

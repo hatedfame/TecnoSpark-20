@@ -900,7 +900,25 @@ async function convertApkInBrowser(file, onProgress) {
 }
 
 function convertedExtractDrawable(tree) {
-  if (!tree || tree.tag !== 'shape') return null;
+  if (!tree) return null;
+  if (tree.tag === 'ripple' || tree.tag === 'selector') {
+    const items = tree.children.filter((child) => child.tag === 'item');
+    const preferred = items.find((child) => child.attrs.state_pressed === 'false') || items[0];
+    if (!preferred) return null;
+    const shapeChild = preferred.children.find((child) => child.tag === 'shape');
+    return shapeChild ? convertedExtractDrawable(shapeChild) : null;
+  }
+  if (tree.tag === 'layer-list') {
+    const items = tree.children.filter((child) => child.tag === 'item');
+    const last = items[items.length - 1];
+    const shapeChild = last ? last.children.find((child) => child.tag === 'shape') : null;
+    return shapeChild ? convertedExtractDrawable(shapeChild) : null;
+  }
+  if (tree.tag === 'inset') {
+    const shapeChild = tree.children.find((child) => child.tag === 'shape');
+    return shapeChild ? convertedExtractDrawable(shapeChild) : null;
+  }
+  if (tree.tag !== 'shape') return null;
   const byTag = {};
   tree.children.forEach((child) => {
     if (!byTag[child.tag]) byTag[child.tag] = child.attrs;
@@ -909,6 +927,7 @@ function convertedExtractDrawable(tree) {
   if (byTag.gradient) {
     return {
       kind: 'gradient',
+      gradientType: byTag.gradient.type || 'linear',
       angle: byTag.gradient.angle || '0',
       start: byTag.gradient.startColor || '',
       end: byTag.gradient.endColor || '',
@@ -955,6 +974,13 @@ function convertedColorCss(value) {
   return value;
 }
 
+function convertedColorAlpha(value) {
+  if (typeof value !== 'string' || !value.startsWith('#')) return 1;
+  const digits = value.slice(1);
+  if (digits.length === 8) return parseInt(digits.slice(0, 2), 16) / 255;
+  return 1;
+}
+
 function convertedStyle(node, parentTag, drawables) {
   const attrs = node.attrs;
   const styles = [];
@@ -979,6 +1005,7 @@ function convertedStyle(node, parentTag, drawables) {
   const textColor = convertedColorCss(attrs.textColor);
   if (textColor) styles.push('color:' + textColor);
   const backgroundRaw = attrs.background;
+  let needsBlur = false;
   if (typeof backgroundRaw === 'string' && backgroundRaw.startsWith('@drawable/')) {
     const drawable = drawables ? drawables[backgroundRaw.split('/').pop()] : null;
     if (drawable) {
@@ -986,12 +1013,22 @@ function convertedStyle(node, parentTag, drawables) {
         const start = convertedColorCss(drawable.start);
         const end = convertedColorCss(drawable.end);
         if (start && end) {
-          const cssAngle = (90 - parseFloat(drawable.angle || '0')) % 360;
-          styles.push('background:linear-gradient(' + cssAngle + 'deg,' + start + ',' + end + ')');
+          let gradientCss;
+          if (drawable.gradientType === 'radial') {
+            gradientCss = 'radial-gradient(circle,' + start + ',' + end + ')';
+          } else if (drawable.gradientType === 'sweep') {
+            gradientCss = 'conic-gradient(from ' + (parseFloat(drawable.angle || '0')) + 'deg,' + start + ',' + end + ',' + start + ')';
+          } else {
+            const cssAngle = (90 - parseFloat(drawable.angle || '0')) % 360;
+            gradientCss = 'linear-gradient(' + cssAngle + 'deg,' + start + ',' + end + ')';
+          }
+          styles.push('background:' + gradientCss);
+          if (convertedColorAlpha(drawable.start) < 0.85 || convertedColorAlpha(drawable.end) < 0.85) needsBlur = true;
         }
       } else if (drawable.kind === 'solid') {
         const solidColor = convertedColorCss(drawable.color);
         if (solidColor) styles.push('background:' + solidColor);
+        if (convertedColorAlpha(drawable.color) < 0.85) needsBlur = true;
         const strokeColor = convertedColorCss(drawable.stroke);
         if (strokeColor) {
           styles.push('border:' + (convertedDimensionCss(drawable.strokeWidth) || '1px') + ' solid ' + strokeColor);
@@ -1003,6 +1040,10 @@ function convertedStyle(node, parentTag, drawables) {
   } else {
     const background = convertedColorCss(backgroundRaw);
     if (background) styles.push('background:' + background);
+    if (convertedColorAlpha(backgroundRaw) < 0.85) needsBlur = true;
+  }
+  if (needsBlur || attrs.blurRadius || attrs.backgroundBlur) {
+    styles.push('backdrop-filter:blur(14px) saturate(1.4)', '-webkit-backdrop-filter:blur(14px) saturate(1.4)');
   }
   if (typeof attrs.fontFamily === 'string' && attrs.fontFamily.startsWith('@font/')) {
     const fontName = attrs.fontFamily.split('/').pop().replace(/[^A-Za-z0-9_-]/g, '_');
@@ -1182,7 +1223,7 @@ function parseDexStructure(bytes) {
       for (let f = 0; f < instanceFields; f++) {
         fieldIdx += readUleb();
         readUleb();
-        classFields.push(fields[fieldIdx] ? fields[fieldIdx].name : '');
+        classFields.push(fields[fieldIdx] ? { name: fields[fieldIdx].name, type: fields[fieldIdx].type } : { name: '', type: '' });
       }
       let methodIdx = 0;
       for (let m = 0; m < directMethods; m++) {
@@ -1215,7 +1256,7 @@ function findDexMethod(dex, className, methodName) {
   return null;
 }
 
-function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
+function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures, initialArgs = null, depth = 0) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u16 = (offset) => view.getUint16(offset, true);
   const u32 = (offset) => view.getUint32(offset, true);
@@ -1223,6 +1264,12 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
   const insnsSize = u32(codeOff + 12);
   const insnsAt = codeOff + 16;
   let regs = new Array(regsSize).fill(null);
+  if (initialArgs && initialArgs.length) {
+    const paramsStart = Math.max(0, regsSize - initialArgs.length);
+    initialArgs.forEach((arg, index) => {
+      regs[paramsStart + index] = arg ? { ...arg, parts: arg.parts ? [...arg.parts] : undefined, captureArgs: arg.captureArgs ? [...arg.captureArgs] : undefined } : arg;
+    });
+  }
   const statements = [];
   const listeners = [];
   const usedFields = new Set();
@@ -1362,20 +1409,15 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
       pending = { t: 'expr', js: `String(${exprJs(args[0])})` };
       return;
     }
-    if (methodName.startsWith('access$')) {
-      const accessorMethod = findDexMethod(dex, className, methodName);
-      if (accessorMethod && accessorMethod.codeOff) {
-        if (!dex.accessorCache) dex.accessorCache = {};
-        const cacheKey = className + '.' + methodName;
-        if (!dex.accessorCache[cacheKey]) {
-          dex.accessorCache[cacheKey] = analyzeDexMethod(bytes, dex, accessorMethod.codeOff, resIdToRef, captures);
-        }
-        const accessor = dex.accessorCache[cacheKey];
-        if (!accessor.unsupported) {
-          accessor.statements.forEach((line) => statements.push(line));
-          accessor.usedFields.forEach((name) => usedFields.add(name));
-          accessor.usedArrays.forEach((name) => usedArrays.add(name));
-          let returned = accessor.returnAbstract;
+    if (depth < 2 && methodName !== 'onCreate' && methodName !== 'onCreateView' && methodName !== 'onViewCreated') {
+      const targetMethod = findDexMethod(dex, className, methodName);
+      if (targetMethod && targetMethod.codeOff) {
+        const analyzedTarget = analyzeDexMethod(bytes, dex, targetMethod.codeOff, resIdToRef, captures, args, depth + 1);
+        if (!analyzedTarget.unsupported) {
+          analyzedTarget.statements.forEach((line) => statements.push(line));
+          analyzedTarget.usedFields.forEach((name) => usedFields.add(name));
+          analyzedTarget.usedArrays.forEach((name) => usedArrays.add(name));
+          let returned = analyzedTarget.returnAbstract;
           if (returned && returned.t === 'fieldPlus') returned = { t: 'field', name: returned.name };
           pending = returned || { t: 'unknown' };
           return;
@@ -1472,10 +1514,10 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
       }
       if (gotoInfo) {
         statements.push(`if (${condJs}) {`);
-        blockStack.push({ phase: 'then', endTarget: gotoInfo.gotoTarget, gotoPc: gotoInfo.gotoPc, elseTarget: targetPc, snapshot: cloneRegs(regs) });
+        blockStack.push({ phase: 'then', endTarget: gotoInfo.gotoTarget, gotoPc: gotoInfo.gotoPc, elseTarget: targetPc, snapshot: cloneRegs(regs), condPc: pc, stmtIndex: statements.length - 1 });
       } else {
         statements.push(`if (${condJs}) {`);
-        blockStack.push({ phase: 'thenNoElse', endTarget: targetPc, snapshot: cloneRegs(regs) });
+        blockStack.push({ phase: 'thenNoElse', endTarget: targetPc, snapshot: cloneRegs(regs), condPc: pc, stmtIndex: statements.length - 1 });
       }
       pc += 2;
       continue;
@@ -1492,6 +1534,12 @@ function analyzeDexMethod(bytes, dex, codeOff, resIdToRef, captures) {
       }
       const gotoTarget = pc + gotoOffset;
       const topBlock = blockStack[blockStack.length - 1];
+      if (topBlock && topBlock.phase === 'thenNoElse' && topBlock.condPc === gotoTarget) {
+        statements[topBlock.stmtIndex] = statements[topBlock.stmtIndex].replace('if (', 'while (');
+        blockStack.pop();
+        pc = topBlock.endTarget;
+        continue;
+      }
       if (topBlock && topBlock.phase === 'then' && pc === topBlock.gotoPc) {
         statements.push('} else {');
         regs = cloneRegs(topBlock.snapshot);
@@ -1693,11 +1741,18 @@ function extractDexHandlers(dexBytesList, tree, resources) {
     registrations.forEach((registration) => {
       const listenerClass = dex.classes.find((cls) => cls.type === registration.type);
       if (!listenerClass) return;
-      const captureFields = (listenerClass.fields || []).filter((name) => name !== 'this$0');
+      const outerType = registration.type.split('$')[0];
+      const allFields = listenerClass.fields || [];
+      const captureFields = allFields.filter((field) => {
+        if (field.name === 'this$0') return false;
+        if (field.name === 'f$0' && field.type && field.type.includes(outerType)) return false;
+        return true;
+      });
+      const hasOuter = captureFields.length !== allFields.length;
       const captures = {};
-      captureFields.forEach((fieldName, index) => {
-        const arg = (registration.captureArgs || [])[index + 1];
-        if (arg && arg.t === 'view') captures[fieldName] = arg.resId;
+      captureFields.forEach((field, index) => {
+        const arg = (registration.captureArgs || [])[index + (hasOuter ? 1 : 0)];
+        if (arg && arg.t === 'view') captures[field.name] = arg.resId;
       });
       capturesByType.set(registration.type, captures);
     });

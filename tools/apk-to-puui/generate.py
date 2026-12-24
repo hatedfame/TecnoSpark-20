@@ -127,6 +127,12 @@ def color_css(value):
     return None
 
 
+def _color_alpha(value):
+    if not isinstance(value, str) or not value.startswith('#') or len(value) != 9:
+        return 1.0
+    return int(value[1:3], 16) / 255
+
+
 def style_for(node, parent_tag, drawables=None):
     attrs = node['attrs']
     styles = []
@@ -159,6 +165,7 @@ def style_for(node, parent_tag, drawables=None):
     if text_color:
         styles.append(f'color:{text_color}')
     background_raw = attrs.get('background')
+    needs_blur = False
     if isinstance(background_raw, str) and background_raw.startswith('@drawable/'):
         drawable = (drawables or {}).get(background_raw.rsplit('/', 1)[-1])
         if drawable:
@@ -166,15 +173,29 @@ def style_for(node, parent_tag, drawables=None):
                 start = color_css(drawable.get('start'))
                 end = color_css(drawable.get('end'))
                 if start and end:
-                    try:
-                        css_angle = (90 - float(drawable.get('angle') or 0)) % 360
-                    except (TypeError, ValueError):
-                        css_angle = 90
-                    styles.append(f'background:linear-gradient({css_angle}deg,{start},{end})')
+                    gradient_type = drawable.get('gradient_type', 'linear')
+                    if gradient_type == 'radial':
+                        styles.append(f'background:radial-gradient(circle,{start},{end})')
+                    elif gradient_type == 'sweep':
+                        try:
+                            sweep_angle = float(drawable.get('angle') or 0)
+                        except (TypeError, ValueError):
+                            sweep_angle = 0
+                        styles.append(f'background:conic-gradient(from {sweep_angle}deg,{start},{end},{start})')
+                    else:
+                        try:
+                            css_angle = (90 - float(drawable.get('angle') or 0)) % 360
+                        except (TypeError, ValueError):
+                            css_angle = 90
+                        styles.append(f'background:linear-gradient({css_angle}deg,{start},{end})')
+                    if _color_alpha(drawable.get('start')) < 0.85 or _color_alpha(drawable.get('end')) < 0.85:
+                        needs_blur = True
             elif drawable['kind'] == 'solid':
                 solid_color = color_css(drawable.get('color'))
                 if solid_color:
                     styles.append(f'background:{solid_color}')
+                if _color_alpha(drawable.get('color')) < 0.85:
+                    needs_blur = True
                 stroke_color = color_css(drawable.get('stroke'))
                 if stroke_color:
                     stroke_width = dimension_css(drawable.get('stroke_width')) or '1px'
@@ -186,6 +207,11 @@ def style_for(node, parent_tag, drawables=None):
         background = color_css(background_raw)
         if background:
             styles.append(f'background:{background}')
+        if _color_alpha(background_raw) < 0.85:
+            needs_blur = True
+    if needs_blur or attrs.get('blurRadius') or attrs.get('backgroundBlur'):
+        styles.append('backdrop-filter:blur(14px) saturate(1.4)')
+        styles.append('-webkit-backdrop-filter:blur(14px) saturate(1.4)')
     font_family = attrs.get('fontFamily')
     if isinstance(font_family, str) and font_family.startswith('@font/'):
         font_name = re.sub(r'[^A-Za-z0-9_-]', '_', font_family.rsplit('/', 1)[-1])
