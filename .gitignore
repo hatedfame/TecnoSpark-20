@@ -5,3 +5,4 @@ src/android-loader/.gradle/
 src/android-loader/app/build/
 src/android-loader/local.properties
 src/android-loader/app/src/main/assets/tecno.html
+__pycache__/

@@ -128,6 +128,8 @@ window.PuUI = (() => {
     wifi: 'wifi-high',
     wifi_off: 'wifi-slash',
     wifi_tethering: 'broadcast',
+    calculate: 'calculator',
+    image: 'image',
   };
 
   function icon(name, parent) {
