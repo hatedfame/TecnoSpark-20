@@ -10,10 +10,29 @@
         android:id="@+id/titleText"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:fontFamily="@font/demo_font"
         android:text="Демо экран"
         android:textColor="#FAF9F5"
         android:textSize="28sp"
         android:textStyle="bold" />
+
+    <ImageView
+        android:id="@+id/artImage"
+        android:layout_width="match_parent"
+        android:layout_height="140dp"
+        android:layout_marginTop="16dp"
+        android:scaleType="centerCrop"
+        android:src="@drawable/art_banner" />
+
+    <EditText
+        android:id="@+id/nameInput"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:hint="Ваше имя"
+        android:inputType="textPersonName"
+        android:textColor="#FAF9F5"
+        android:textSize="16sp" />
 
     <TextView
         android:layout_width="match_parent"
