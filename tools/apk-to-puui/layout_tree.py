@@ -1,5 +1,6 @@
 """Загрузка layout дерева из проекта, apktool папки или бинарного APK."""
 
+import base64
 import pathlib
 import re
 import zipfile
@@ -118,6 +119,59 @@ def collect_drawables_from_res(res_dir):
         if info:
             drawables[path.stem] = info
     return drawables
+
+
+def _data_url(mime, raw):
+    return 'data:' + mime + ';base64,' + base64.b64encode(raw).decode('ascii')
+
+
+def collect_fonts_from_res(res_dir):
+    fonts = {}
+    for folder in sorted(res_dir.glob('font*')):
+        if not folder.is_dir():
+            continue
+        for path in folder.iterdir():
+            if path.suffix.lower() not in ('.ttf', '.otf'):
+                continue
+            is_otf = path.suffix.lower() == '.otf'
+            mime = 'font/otf' if is_otf else 'font/ttf'
+            fonts[path.stem] = {
+                'mime': mime,
+                'format': 'opentype' if is_otf else 'truetype',
+                'src': _data_url(mime, path.read_bytes()),
+            }
+    return fonts
+
+
+def collect_raster_drawables_from_res(res_dir):
+    drawables = {}
+    mime_by_ext = {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif'}
+    for folder in sorted(res_dir.glob('drawable*')):
+        if not folder.is_dir():
+            continue
+        for path in folder.iterdir():
+            ext = path.suffix.lower().lstrip('.')
+            if ext in mime_by_ext:
+                drawables[path.stem] = {'kind': 'image', 'src': _data_url(mime_by_ext[ext], path.read_bytes())}
+    return drawables
+
+
+def collect_assets_from_dir(assets_dir):
+    assets = {}
+    if not assets_dir.exists():
+        return assets
+    mime_by_ext = {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif', 'svg': 'image/svg+xml'}
+    for path in assets_dir.rglob('*'):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(assets_dir).as_posix()
+        ext = path.suffix.lower().lstrip('.')
+        raw = path.read_bytes()
+        if ext in mime_by_ext and len(raw) <= 2 * 1024 * 1024:
+            assets[rel] = {'kind': 'image', 'src': _data_url(mime_by_ext[ext], raw)}
+        elif ext in ('txt', 'json', 'md', 'html') and len(raw) <= 256 * 1024:
+            assets[rel] = {'kind': 'text', 'text': raw.decode('utf-8', 'replace')}
+    return assets
 
 
 def collect_resources(res_dir):
@@ -252,6 +306,8 @@ def load_project(root):
                 continue
             sources.append(path)
 
+    drawables = collect_drawables_from_res(res_dir)
+    drawables.update(collect_raster_drawables_from_res(res_dir))
     return {
         'kind': 'project',
         'root': str(root),
@@ -259,9 +315,13 @@ def load_project(root):
         'layouts': layouts,
         'strings': strings,
         'colors': colors,
-        'drawables': collect_drawables_from_res(res_dir),
+        'drawables': drawables,
+        'resources': {},
+        'fonts': collect_fonts_from_res(res_dir),
+        'assets': collect_assets_from_dir(res_dir.parent / 'assets'),
         'sources': [str(path) for path in sorted(sources)],
         'dex_strings': [],
+        'dex_bytes': [],
         'native_libs': [],
     }
 
@@ -298,8 +358,12 @@ def load_apk(path):
     path = pathlib.Path(path)
     layouts = {}
     drawables = {}
+    fonts = {}
+    assets = {}
     dex_strings = []
+    dex_bytes = []
     native_libs = []
+    raster_mime = {'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif'}
     manifest = {'package': '', 'label': '', 'activities': []}
     resources = {}
     with zipfile.ZipFile(path) as archive:
@@ -338,10 +402,32 @@ def load_apk(path):
                     info = None
                 if info:
                     drawables[pathlib.PurePosixPath(name).stem] = info
+            elif re.match(r'res/font[^/]*/.+\.(ttf|otf)$', name, re.I):
+                raw = archive.read(name)
+                is_otf = name.lower().endswith('.otf')
+                mime = 'font/otf' if is_otf else 'font/ttf'
+                stem = pathlib.PurePosixPath(name).stem
+                fonts[stem] = {'mime': mime, 'format': 'opentype' if is_otf else 'truetype', 'src': _data_url(mime, raw)}
+            elif re.match(r'res/drawable[^/]*/.+\.(png|jpg|jpeg|webp|gif)$', name, re.I):
+                ext = name.rsplit('.', 1)[-1].lower()
+                stem = pathlib.PurePosixPath(name).stem
+                drawables[stem] = {'kind': 'image', 'src': _data_url(raster_mime[ext], archive.read(name))}
+            elif name.startswith('assets/') and not name.endswith('/'):
+                raw = archive.read(name)
+                rel = name[len('assets/'):]
+                ext = rel.rsplit('.', 1)[-1].lower() if '.' in rel else ''
+                if ext in raster_mime or ext == 'svg':
+                    if len(raw) <= 2 * 1024 * 1024:
+                        mime = 'image/svg+xml' if ext == 'svg' else raster_mime[ext]
+                        assets[rel] = {'kind': 'image', 'src': _data_url(mime, raw)}
+                elif ext in ('txt', 'json', 'md', 'html') and len(raw) <= 256 * 1024:
+                    assets[rel] = {'kind': 'text', 'text': raw.decode('utf-8', 'replace')}
             elif name.startswith('lib/') and name.endswith('.so'):
                 native_libs.append(name)
             elif re.fullmatch(r'classes\d*\.dex', pathlib.PurePosixPath(name).name):
-                dex_strings.extend(parse_dex_strings(archive.read(name)))
+                dex_data = archive.read(name)
+                dex_bytes.append(dex_data)
+                dex_strings.extend(parse_dex_strings(dex_data))
     return {
         'kind': 'apk',
         'root': str(path),
@@ -350,8 +436,12 @@ def load_apk(path):
         'strings': {},
         'colors': {},
         'drawables': drawables,
+        'resources': resources,
+        'fonts': fonts,
+        'assets': assets,
         'sources': [],
         'dex_strings': dex_strings,
+        'dex_bytes': dex_bytes,
         'native_libs': native_libs,
     }
 

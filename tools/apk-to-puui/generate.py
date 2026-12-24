@@ -184,6 +184,10 @@ def style_for(node, parent_tag, drawables=None):
         background = color_css(background_raw)
         if background:
             styles.append(f'background:{background}')
+    font_family = attrs.get('fontFamily')
+    if isinstance(font_family, str) and font_family.startswith('@font/'):
+        font_name = re.sub(r'[^A-Za-z0-9_-]', '_', font_family.rsplit('/', 1)[-1])
+        styles.append(f"font-family:'converted-font-{font_name}'")
     text_style = attrs.get('textStyle', '')
     if isinstance(text_style, str):
         if 'bold' in text_style:
@@ -271,8 +275,13 @@ def find_display_ref(root, refs):
     return refs.get(id(text_nodes[0]), '') if text_nodes else ''
 
 
-def build_css(app_id, used_classes):
+def build_css(app_id, used_classes, fonts=None):
     scope = f'.converted-{app_id}'
+    font_lines = []
+    for font_name, font in (fonts or {}).items():
+        font_lines.append(
+            f"@font-face{{font-family:'converted-font-{font_name}';src:url({font['src']}) format('{font.get('format', 'truetype')}');font-style:normal;font-weight:normal}}"
+        )
     rules = {
         'converted-screen': 'display:flex;flex-direction:column;gap:12px;height:100%',
         'converted-layout-vertical': 'display:flex;flex-direction:column;gap:8px',
@@ -293,8 +302,9 @@ def build_css(app_id, used_classes):
         'converted-webview': 'display:grid;place-items:center;min-height:160px;border-radius:20px;background:var(--con2);opacity:0.8',
         'converted-spinner': 'min-height:44px',
         'converted-box': 'display:flex;flex-direction:column;gap:8px',
+        'converted-image-img': 'width:100%;height:auto;object-fit:cover;border-radius:16px;display:block',
     }
-    lines = []
+    lines = list(font_lines)
     for class_name, declaration in rules.items():
         if class_name not in used_classes and class_name != 'converted-screen':
             continue
@@ -453,7 +463,9 @@ def generate_app(app, handlers, logic_report):
             input_type = node['attrs'].get('inputType', '')
             js_type = 'password' if isinstance(input_type, str) and 'password' in input_type else 'text'
             lines.append(f"{indent}{var}.type = {js_string(js_type)};")
-            lines.append(f"{indent}{var}.placeholder = {js_string(text)};")
+            hint_value = node['attrs'].get('hint')
+            placeholder_text = hint_value if isinstance(hint_value, str) and not hint_value.startswith('@') else text
+            lines.append(f"{indent}{var}.placeholder = {js_string(placeholder_text)};")
             if style:
                 lines.append(f"{indent}{var}.style.cssText = {js_string(style)};")
             lines.append(f"{indent}views[{js_string(ref)}] = {var};")
@@ -479,6 +491,20 @@ def generate_app(app, handlers, logic_report):
             lines.append(f"{indent}views[{js_string(ref)}] = {var};")
             lines.append(f"{indent}{var}.setAttribute('data-converted-id', {js_string(ref)});")
             return var
+
+        if tag == 'ImageView':
+            src_value = node['attrs'].get('src', '')
+            drawable = (app.get('drawables') or {}).get(src_value.rsplit('/', 1)[-1]) if isinstance(src_value, str) and src_value.startswith('@drawable/') else None
+            if drawable and drawable.get('kind') == 'image':
+                used_classes.add('converted-image-img')
+                lines.append(f"{indent}const {var} = ui.el('img', 'converted-image-img', null, {parent_expr});")
+                lines.append(f"{indent}{var}.src = {js_string(drawable['src'])};")
+                lines.append(f"{indent}{var}.alt = '';")
+                if style:
+                    lines.append(f"{indent}{var}.style.cssText = {js_string(style)};")
+                lines.append(f"{indent}views[{js_string(ref)}] = {var};")
+                lines.append(f"{indent}{var}.setAttribute('data-converted-id', {js_string(ref)});")
+                return var
 
         element_text = text if tag in ('TextView', 'Button', 'ToggleButton', 'Spinner') else ''
         lines.append(f"{indent}const {var} = ui.el({js_string(html_tag)}, {js_string(base_class)}, {js_string(element_text) if element_text else 'null'}, {parent_expr});")
@@ -512,7 +538,7 @@ def generate_app(app, handlers, logic_report):
 
     style_placeholder = []
     emit(root, 'screen', '', 2)
-    css = build_css(app_id, used_classes)
+    css = build_css(app_id, used_classes, app.get('fonts'))
 
     output = []
     output.append('PuUI.app({')
@@ -521,8 +547,11 @@ def generate_app(app, handlers, logic_report):
     output.append(f"  icon: {js_string(icon_name)},")
     output.append('  render(ui) {')
     output.append('    const views = {};')
+    output.append('    const fields = {};')
     output.append(f"    ui.el('style', '', {js_string(css)}, ui.root);")
     output.append(f"    const screen = ui.el('div', {js_string('converted-screen converted-' + app_id)}, null, ui.root);")
+    for field_name, field_init in (logic_report.get('fields') or {}).items():
+        output.append(f'    let {field_name} = {field_init};')
     if is_calculator:
         for helper_line in calculator_helpers(display_ref):
             output.append('    ' + helper_line)
@@ -555,5 +584,7 @@ def generate_app(app, handlers, logic_report):
         'native_libs': app.get('native_libs', []),
         'unresolved_refs': unresolved,
         'dex_strings': len(app.get('dex_strings', [])),
+        'fonts': len(app.get('fonts', {})),
+        'assets': len(app.get('assets', {})),
     }
     return '\n'.join(output), report

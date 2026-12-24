@@ -1,7 +1,11 @@
 """Анализ исходников приложения: поиск обработчиков и простой транспилятор Kotlin/Java в JS."""
 
+import json
 import pathlib
 import re
+import struct
+
+from axml import parse_dex_strings
 
 
 def brace_match(text, open_index):
@@ -212,6 +216,497 @@ def extract_methods(sources):
     return methods
 
 
+def extract_fields(sources):
+    fields = {}
+    literal = r'(-?[\d.]+|true|false|"[^"]*")'
+    for path, text in sources:
+        if path.suffix.lower() not in ('.kt', '.java'):
+            continue
+        for match in re.finditer(r'(?:private|public|protected)?\s*(?:static\s+)?(?:final\s+)?(?:int|long|double|float|boolean|String)\s+(\w+)\s*=\s*' + literal + r'\s*;', text):
+            fields[match.group(1)] = match.group(2)
+        for match in re.finditer(r'(?:private|public|protected)?\s*(?:val|var)\s+(\w+)\s*=\s*' + literal, text):
+            fields[match.group(1)] = match.group(2)
+    return fields
+
+
+def _dex_u16(data, offset):
+    return struct.unpack_from('<H', data, offset)[0]
+
+
+def _dex_u32(data, offset):
+    return struct.unpack_from('<I', data, offset)[0]
+
+
+def parse_dex_structure(data):
+    strings = parse_dex_strings(data)
+    types = [strings[_dex_u32(data, _dex_u32(data, 68) + i * 4)] if _dex_u32(data, 68) + i * 4 + 4 <= len(data) else '' for i in range(_dex_u32(data, 64))]
+    fields = []
+    for i in range(_dex_u32(data, 80)):
+        base = _dex_u32(data, 84) + i * 8
+        fields.append({
+            'class_name': types[_dex_u16(data, base)] if _dex_u16(data, base) < len(types) else '',
+            'type': types[_dex_u16(data, base + 2)] if _dex_u16(data, base + 2) < len(types) else '',
+            'name': strings[_dex_u32(data, base + 4)] if _dex_u32(data, base + 4) < len(strings) else '',
+        })
+    methods = []
+    for i in range(_dex_u32(data, 88)):
+        base = _dex_u32(data, 92) + i * 8
+        class_idx = _dex_u16(data, base)
+        name_idx = _dex_u32(data, base + 4)
+        methods.append({
+            'class_name': types[class_idx] if class_idx < len(types) else '',
+            'name': strings[name_idx] if name_idx < len(strings) else '',
+        })
+    classes = []
+    for ci in range(_dex_u32(data, 96)):
+        base = _dex_u32(data, 100) + ci * 32
+        class_idx = _dex_u32(data, base)
+        interfaces_off = _dex_u32(data, base + 12)
+        class_data_off = _dex_u32(data, base + 24)
+        interfaces = []
+        if interfaces_off:
+            for k in range(_dex_u32(data, interfaces_off)):
+                type_idx = _dex_u16(data, interfaces_off + 4 + k * 2)
+                interfaces.append(types[type_idx] if type_idx < len(types) else '')
+        class_fields = []
+        class_methods = []
+        if class_data_off:
+            pos = [class_data_off]
+
+            def read_uleb():
+                result = 0
+                shift = 0
+                while True:
+                    byte = data[pos[0]]
+                    pos[0] += 1
+                    result |= (byte & 0x7F) << shift
+                    if not (byte & 0x80):
+                        break
+                    shift += 7
+                return result
+
+            static_fields = read_uleb()
+            instance_fields = read_uleb()
+            direct_methods = read_uleb()
+            virtual_methods = read_uleb()
+            static_idx = 0
+            for _ in range(static_fields):
+                static_idx += read_uleb()
+                read_uleb()
+            field_idx = 0
+            for _ in range(instance_fields):
+                field_idx += read_uleb()
+                read_uleb()
+                class_fields.append(fields[field_idx]['name'] if field_idx < len(fields) else '')
+            method_idx = 0
+            for _ in range(direct_methods):
+                method_idx += read_uleb()
+                read_uleb()
+                code_off = read_uleb()
+                info = methods[method_idx] if method_idx < len(methods) else {}
+                class_methods.append({'name': info.get('name', ''), 'class_name': info.get('class_name', ''), 'code_off': code_off})
+            method_idx = 0
+            for _ in range(virtual_methods):
+                method_idx += read_uleb()
+                read_uleb()
+                code_off = read_uleb()
+                info = methods[method_idx] if method_idx < len(methods) else {}
+                class_methods.append({'name': info.get('name', ''), 'class_name': info.get('class_name', ''), 'code_off': code_off})
+        classes.append({
+            'type': types[class_idx] if class_idx < len(types) else '',
+            'interfaces': interfaces,
+            'methods': class_methods,
+            'fields': class_fields,
+        })
+    return {'strings': strings, 'types': types, 'fields': fields, 'methods': methods, 'classes': classes}
+
+
+def _find_dex_method(dex, class_name, method_name):
+    for cls in dex['classes']:
+        if cls['type'] != class_name:
+            continue
+        for method in cls['methods']:
+            if method['name'] == method_name and method['code_off']:
+                return method
+    return None
+
+
+def analyze_dex_method(data, dex, code_off, res_id_to_ref, captures=None):
+    def u16(offset):
+        return _dex_u16(data, offset)
+
+    def u32(offset):
+        return _dex_u32(data, offset)
+
+    regs_size = u16(code_off)
+    insns_size = u32(code_off + 12)
+    insns_at = code_off + 16
+    regs = [None] * regs_size
+    statements = []
+    listeners = []
+    used_fields = set()
+    used_arrays = set()
+    state = {'pending': None, 'return': None, 'unsupported': False}
+
+    def expr_js(abs_value):
+        if not abs_value:
+            return "''"
+        kind = abs_value.get('t')
+        if kind == 'string':
+            return json.dumps(abs_value['v'], ensure_ascii=False)
+        if kind == 'int':
+            return str(abs_value['v'])
+        if kind == 'field':
+            used_fields.add(abs_value['name'])
+            return f"fields[{json.dumps(abs_value['name'])}]"
+        if kind == 'fieldPlus':
+            used_fields.add(abs_value['name'])
+            return f"(fields[{json.dumps(abs_value['name'])}] + {abs_value['delta']})"
+        if kind == 'arrayElem':
+            used_arrays.add(abs_value['name'])
+            return f"fields[{json.dumps(abs_value['name'])}][{abs_value['index']}]"
+        if kind == 'builder':
+            if not abs_value['parts']:
+                return "''"
+            return ' + '.join(expr_js(part) for part in abs_value['parts'])
+        if kind == 'expr':
+            return abs_value['js']
+        return "''"
+
+    def combine(a, b, symbol):
+        if a and b and a.get('t') == 'int' and b.get('t') == 'int':
+            ops = {'+': a['v'] + b['v'], '-': a['v'] - b['v'], '*': a['v'] * b['v'],
+                   '/': 0 if b['v'] == 0 else int(a['v'] / b['v']), '%': 0 if b['v'] == 0 else a['v'] % b['v'],
+                   '&': a['v'] & b['v'], '|': a['v'] | b['v'], '^': a['v'] ^ b['v']}
+            if symbol in ops:
+                return {'t': 'int', 'v': ops[symbol]}
+        if symbol == '+' and a and b:
+            if a.get('t') == 'field' and b.get('t') == 'int':
+                return {'t': 'fieldPlus', 'name': a['name'], 'delta': b['v']}
+            if b.get('t') == 'field' and a.get('t') == 'int':
+                return {'t': 'fieldPlus', 'name': b['name'], 'delta': a['v']}
+        return {'t': 'expr', 'js': f"({expr_js(a)} {symbol} {expr_js(b)})"}
+
+    def handle_invoke(method, args):
+        method_name = method.get('name', '') if method else ''
+        class_name = method.get('class_name', '') if method else ''
+        if method_name == 'findViewById' and len(args) > 1 and args[1] and args[1].get('t') == 'int':
+            state['pending'] = {'t': 'view', 'resId': args[1]['v']}
+            return
+        if method_name == '<init>' and 'StringBuilder' in class_name:
+            target = args[0] if args else None
+            if target and target.get('t') == 'object':
+                target['t'] = 'builder'
+                target.setdefault('parts', [])
+                if len(args) > 1:
+                    target['parts'].append(args[1])
+                state['pending'] = target
+            return
+        if method_name == 'append' and args and args[0] and args[0].get('t') == 'builder':
+            args[0]['parts'].append(args[1] if len(args) > 1 else None)
+            state['pending'] = args[0]
+            return
+        if method_name == 'toString' and args and args[0] and args[0].get('t') == 'builder':
+            state['pending'] = {'t': 'expr', 'js': expr_js(args[0])}
+            return
+        if method_name == 'setText' and args and args[0] and args[0].get('t') == 'view':
+            ref = res_id_to_ref(args[0]['resId'])
+            if ref:
+                statements.append(f"views[{json.dumps(ref)}].textContent = {expr_js(args[1] if len(args) > 1 else None)};")
+            else:
+                state['unsupported'] = True
+            state['pending'] = None
+            return
+        if method_name == 'makeText' and 'Toast' in class_name:
+            statements.append(f"ui.toast({expr_js(args[1] if len(args) > 1 else None)});")
+            state['pending'] = {'t': 'object', 'type': 'android/widget/Toast'}
+            return
+        if method_name == 'show':
+            state['pending'] = None
+            return
+        if method_name == '<init>' and args and args[0] and args[0].get('t') == 'object':
+            args[0]['captureArgs'] = args[1:]
+            state['pending'] = args[0]
+            return
+        if method_name == 'setOnClickListener' and len(args) > 1:
+            receiver, listener = args[0], args[1]
+            if receiver and receiver.get('t') == 'view' and listener and listener.get('t') == 'object':
+                listeners.append({'resId': receiver['resId'], 'type': listener['type'], 'captureArgs': listener.get('captureArgs', [])})
+            state['pending'] = None
+            return
+        if method_name == 'toString':
+            state['pending'] = {'t': 'expr', 'js': f"String({expr_js(args[0] if args else None)})"}
+            return
+        if method_name == 'valueOf':
+            state['pending'] = {'t': 'expr', 'js': f"String({expr_js(args[0] if args else None)})"}
+            return
+        if method_name.startswith('access$'):
+            accessor = _find_dex_method(dex, class_name, method_name)
+            if accessor and accessor['code_off']:
+                cache = dex.setdefault('_accessor_cache', {})
+                cache_key = class_name + '.' + method_name
+                if cache_key not in cache:
+                    cache[cache_key] = analyze_dex_method(data, dex, accessor['code_off'], res_id_to_ref, captures)
+                analyzed = cache[cache_key]
+                if not analyzed['unsupported']:
+                    statements.extend(analyzed['statements'])
+                    used_fields.update(analyzed['used_fields'])
+                    used_arrays.update(analyzed['used_arrays'])
+                    returned = analyzed['return_abstract']
+                    if returned and returned.get('t') == 'fieldPlus':
+                        returned = {'t': 'field', 'name': returned['name']}
+                    state['pending'] = returned or {'t': 'unknown'}
+                    return
+        state['pending'] = {'t': 'unknown'}
+
+    pc = 0
+    while pc < insns_size and not state['unsupported']:
+        unit = u16(insns_at + pc * 2)
+        op = unit & 0xFF
+        aa = (unit >> 8) & 0xFF
+        if op == 0x00:
+            pc += 1
+        elif op == 0x12:
+            lit = (unit >> 12) & 0xF
+            if lit & 8:
+                lit -= 16
+            regs[(unit >> 8) & 0xF] = {'t': 'int', 'v': lit}
+            pc += 1
+        elif op == 0x13:
+            regs[aa] = {'t': 'int', 'v': struct.unpack_from('<h', data, insns_at + (pc + 1) * 2)[0]}
+            pc += 2
+        elif op == 0x14:
+            regs[aa] = {'t': 'int', 'v': struct.unpack_from('<i', data, insns_at + (pc + 1) * 2)[0]}
+            pc += 3
+        elif op == 0x15:
+            regs[aa] = {'t': 'int', 'v': u16(insns_at + (pc + 1) * 2) << 16}
+            pc += 2
+        elif op == 0x1A:
+            regs[aa] = {'t': 'string', 'v': dex['strings'][u16(insns_at + (pc + 1) * 2)] if u16(insns_at + (pc + 1) * 2) < len(dex['strings']) else ''}
+            pc += 2
+        elif op in (0x1C, 0x1F):
+            if op == 0x1C:
+                regs[aa] = {'t': 'unknown'}
+            pc += 2
+        elif op == 0x22:
+            type_idx = u16(insns_at + (pc + 1) * 2)
+            regs[aa] = {'t': 'object', 'type': dex['types'][type_idx] if type_idx < len(dex['types']) else ''}
+            pc += 2
+        elif op == 0x01:
+            regs[(unit >> 8) & 0xF] = regs[(unit >> 12) & 0xF]
+            pc += 1
+        elif op == 0x02:
+            regs[aa] = regs[u16(insns_at + (pc + 1) * 2) & 0xFF]
+            pc += 2
+        elif op == 0x03:
+            regs[aa] = regs[u16(insns_at + (pc + 1) * 2)]
+            pc += 2
+        elif op in (0x0A, 0x0B, 0x0C):
+            regs[aa] = state['pending']
+            pc += 1
+        elif op == 0x0E:
+            break
+        elif op in (0x0F, 0x11):
+            state['return'] = regs[aa]
+            break
+        elif op == 0x10:
+            state['return'] = {'t': 'unknown'}
+            break
+        elif 0x52 <= op <= 0x58:
+            dest = (unit >> 8) & 0xF
+            field = dex['fields'][u16(insns_at + (pc + 1) * 2)] if u16(insns_at + (pc + 1) * 2) < len(dex['fields']) else None
+            if field and captures and field['name'] in captures:
+                regs[dest] = {'t': 'view', 'resId': captures[field['name']]}
+            elif op == 0x54 and field and field['type'].startswith('['):
+                regs[dest] = {'t': 'array', 'name': field['name']}
+            else:
+                regs[dest] = {'t': 'field', 'name': field['name']} if field else {'t': 'unknown'}
+            pc += 2
+        elif 0x59 <= op <= 0x5F:
+            value_reg = (unit >> 8) & 0xF
+            field = dex['fields'][u16(insns_at + (pc + 1) * 2)] if u16(insns_at + (pc + 1) * 2) < len(dex['fields']) else None
+            if field:
+                used_fields.add(field['name'])
+                statements.append(f"fields[{json.dumps(field['name'])}] = {expr_js(regs[value_reg] if value_reg < len(regs) else None)};")
+            pc += 2
+        elif 0x44 <= op <= 0x4A:
+            dest = (unit >> 8) & 0xF
+            array_reg = (unit >> 12) & 0xF
+            index_reg = u16(insns_at + (pc + 1) * 2) & 0xF
+            array_abs = regs[array_reg]
+            index_abs = regs[index_reg]
+            if array_abs and array_abs.get('t') == 'array':
+                regs[dest] = {'t': 'arrayElem', 'name': array_abs['name'], 'index': index_abs['v'] if index_abs and index_abs.get('t') == 'int' else 0}
+            else:
+                regs[dest] = {'t': 'unknown'}
+            pc += 2
+        elif 0x4B <= op <= 0x51:
+            value_reg = (unit >> 8) & 0xF
+            array_reg = (unit >> 12) & 0xF
+            index_reg = u16(insns_at + (pc + 1) * 2) & 0xF
+            array_abs = regs[array_reg]
+            index_abs = regs[index_reg]
+            if array_abs and array_abs.get('t') == 'array':
+                used_arrays.add(array_abs['name'])
+                index = index_abs['v'] if index_abs and index_abs.get('t') == 'int' else 0
+                statements.append(f"fields[{json.dumps(array_abs['name'])}][{index}] = {expr_js(regs[value_reg] if value_reg < len(regs) else None)};")
+            pc += 2
+        elif (0x60 <= op <= 0x6A) or (0xB0 <= op <= 0xBA):
+            symbols = {0x60: '+', 0x61: '-', 0x62: '*', 0x63: '/', 0x64: '%', 0x65: '&', 0x66: '|', 0x67: '^',
+                       0xB0: '+', 0xB1: '-', 0xB2: '*', 0xB3: '/', 0xB4: '%'}
+            symbol = symbols.get(op)
+            if not symbol:
+                state['unsupported'] = True
+                break
+            if op >= 0xB0:
+                dest = (unit >> 8) & 0xF
+                src_b = (unit >> 12) & 0xF
+                regs[dest] = combine(regs[dest], regs[src_b], symbol)
+                pc += 1
+            else:
+                dest = (unit >> 8) & 0xF
+                src1 = (unit >> 12) & 0xF
+                src2 = u16(insns_at + (pc + 1) * 2) & 0xF
+                regs[dest] = combine(regs[src1], regs[src2], symbol)
+                pc += 2
+        elif 0xD8 <= op <= 0xDF:
+            src_reg = (unit >> 12) & 0xF
+            lit = (u16(insns_at + (pc + 1) * 2) >> 8) & 0xFF
+            if lit & 0x80:
+                lit -= 256
+            if op == 0xD9:
+                regs[aa] = combine({'t': 'int', 'v': lit}, regs[src_reg], '-')
+            else:
+                symbols = {0xD8: '+', 0xDA: '*', 0xDB: '/', 0xDC: '%', 0xDD: '&', 0xDE: '|', 0xDF: '^'}
+                regs[aa] = combine(regs[src_reg], {'t': 'int', 'v': lit}, symbols[op])
+            pc += 2
+        elif op == 0x21:
+            regs[(unit >> 8) & 0xF] = {'t': 'unknown'}
+            pc += 1
+        elif 0x6E <= op <= 0x72:
+            word_count = (aa >> 4) & 0xF
+            fifth_reg = aa & 0xF
+            method_idx = u16(insns_at + (pc + 1) * 2)
+            unit2 = u16(insns_at + (pc + 2) * 2)
+            reg_nibbles = [unit2 & 0xF, (unit2 >> 4) & 0xF, (unit2 >> 8) & 0xF, (unit2 >> 12) & 0xF, fifth_reg]
+            args = [regs[reg] if reg < len(regs) else None for reg in reg_nibbles[:word_count]]
+            handle_invoke(dex['methods'][method_idx] if method_idx < len(dex['methods']) else None, args)
+            pc += 3
+        elif 0x74 <= op <= 0x78:
+            word_count = aa & 0xFF
+            method_idx = u16(insns_at + (pc + 1) * 2)
+            first_reg = u16(insns_at + (pc + 2) * 2)
+            args = [regs[first_reg + k] if first_reg + k < len(regs) else None for k in range(word_count)]
+            handle_invoke(dex['methods'][method_idx] if method_idx < len(dex['methods']) else None, args)
+            pc += 3
+        else:
+            state['unsupported'] = True
+    return {
+        'statements': statements,
+        'listeners': listeners,
+        'used_fields': used_fields,
+        'used_arrays': used_arrays,
+        'unsupported': state['unsupported'],
+        'return_abstract': state['return'],
+    }
+
+
+def extract_dex_handlers(app, tree):
+    handlers = {}
+    dex_list = app.get('dex_bytes') or []
+    if not tree or not dex_list:
+        return handlers
+    resources = app.get('resources') or {}
+
+    used_refs = set()
+    counter = [0]
+
+    def assign_refs(node):
+        raw_id = node['attrs'].get('id')
+        ref = None
+        if isinstance(raw_id, str) and raw_id:
+            pure = raw_id.rsplit('/', 1)[-1] if '/' in raw_id else raw_id
+            if pure.startswith('@ref:'):
+                pure = 'view_' + pure.split('0x', 1)[-1].lstrip('0')
+            pure = re.sub(r'[^A-Za-z0-9_]', '_', pure)
+            if pure:
+                ref = pure
+                suffix = 2
+                while ref in used_refs:
+                    ref = f'{pure}_{suffix}'
+                    suffix += 1
+        if ref is None:
+            counter[0] += 1
+            ref = f'view_{counter[0]}'
+        used_refs.add(ref)
+        node['_ref'] = ref
+        for child in node['children']:
+            assign_refs(child)
+
+    assign_refs(tree)
+    ref_by_id_name = {}
+    for node in walk_nodes(tree):
+        raw_id = node['attrs'].get('id')
+        if isinstance(raw_id, str) and raw_id.startswith('@id/'):
+            ref_by_id_name[raw_id.split('/', 1)[-1]] = node.get('_ref')
+
+    def res_id_to_ref(res_id):
+        info = resources.get(res_id)
+        if not info or info.get('type') != 'id':
+            return None
+        return ref_by_id_name.get(info['name'])
+
+    for dex_data in dex_list:
+        try:
+            dex = parse_dex_structure(dex_data)
+        except Exception:
+            continue
+        registrations = []
+        for cls in dex['classes']:
+            for method in cls['methods']:
+                if not method['code_off']:
+                    continue
+                if method['name'] not in ('onCreate', 'onCreateView', 'onViewCreated', '<init>'):
+                    continue
+                analyzed = analyze_dex_method(dex_data, dex, method['code_off'], res_id_to_ref, None)
+                registrations.extend(analyzed['listeners'])
+        captures_by_type = {}
+        for registration in registrations:
+            listener_class = next((cls for cls in dex['classes'] if cls['type'] == registration['type']), None)
+            if not listener_class:
+                continue
+            capture_fields = [name for name in listener_class['fields'] if name != 'this$0']
+            captures = {}
+            for index, field_name in enumerate(capture_fields):
+                args = registration.get('captureArgs') or []
+                if index + 1 < len(args) and args[index + 1] and args[index + 1].get('t') == 'view':
+                    captures[field_name] = args[index + 1]['resId']
+            captures_by_type[registration['type']] = captures
+        for cls in dex['classes']:
+            is_listener = any('View$OnClickListener' in item for item in cls['interfaces']) or '$' in cls['type']
+            if not is_listener:
+                continue
+            on_click = next((method for method in cls['methods'] if method['name'] == 'onClick' and method['code_off']), None)
+            if not on_click:
+                continue
+            analyzed = analyze_dex_method(dex_data, dex, on_click['code_off'], res_id_to_ref, captures_by_type.get(cls['type']))
+            if analyzed['unsupported'] or not analyzed['statements']:
+                continue
+            for registration in registrations:
+                if registration['type'] != cls['type']:
+                    continue
+                ref = res_id_to_ref(registration['resId'])
+                if not ref:
+                    continue
+                lines = []
+                for field_name in sorted(analyzed['used_fields']):
+                    lines.append(f"if (fields[{json.dumps(field_name)}] === undefined) fields[{json.dumps(field_name)}] = 0;")
+                for array_name in sorted(analyzed['used_arrays']):
+                    lines.append(f"if (!fields[{json.dumps(array_name)}]) fields[{json.dumps(array_name)}] = [];")
+                handlers[ref] = lines + analyzed['statements']
+    return handlers
+
+
 def analyze_sources(app):
     sources = read_sources(app.get('sources', []))
     layout_name = choose_layout(app, sources)
@@ -220,6 +715,7 @@ def analyze_sources(app):
         'logic_source': 'none',
         'handlers': 0,
         'unsupported': [],
+        'fields': extract_fields(sources),
     }
     handlers = {}
     if not layout_name or layout_name not in app['layouts']:
@@ -276,5 +772,14 @@ def analyze_sources(app):
             var_to_id = find_var_to_id(text)
             handlers[view_id] = transpile_body(body, var_to_id, report['unsupported'], path.name, onclick)
             report['handlers'] += 1
+
+    if app.get('dex_bytes'):
+        dex_handlers = extract_dex_handlers(app, app['layouts'][layout_name])
+        for ref, lines in dex_handlers.items():
+            if ref not in handlers:
+                handlers[ref] = lines
+        report['handlers'] = len(handlers)
+        if report['logic_source'] == 'none' and dex_handlers:
+            report['logic_source'] = 'dex'
 
     return handlers, report
