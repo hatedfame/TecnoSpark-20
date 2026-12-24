@@ -410,6 +410,919 @@ PuUI.app({
   },
 });
 
+function unzipApkEntries(buffer) {
+  const view = new DataView(buffer);
+  let eocd = -1;
+  const minPos = Math.max(0, buffer.byteLength - 65557);
+  for (let i = buffer.byteLength - 22; i >= minPos; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('Не нашел конец zip архива');
+  const count = view.getUint16(eocd + 10, true);
+  let cdOffset = view.getUint32(eocd + 16, true);
+  const entries = new Map();
+  const decoder = new TextDecoder();
+  for (let i = 0; i < count; i++) {
+    if (cdOffset + 46 > buffer.byteLength || view.getUint32(cdOffset, true) !== 0x02014b50) break;
+    const method = view.getUint16(cdOffset + 10, true);
+    const compSize = view.getUint32(cdOffset + 20, true);
+    const nameLen = view.getUint16(cdOffset + 28, true);
+    const extraLen = view.getUint16(cdOffset + 30, true);
+    const commentLen = view.getUint16(cdOffset + 32, true);
+    const localOffset = view.getUint32(cdOffset + 42, true);
+    const name = decoder.decode(new Uint8Array(buffer, cdOffset + 46, nameLen));
+    entries.set(name, { method, compSize, localOffset });
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+  }
+  return entries;
+}
+
+async function readApkEntry(buffer, entries, name) {
+  const entry = entries.get(name);
+  if (!entry) return null;
+  const view = new DataView(buffer);
+  const nameLen = view.getUint16(entry.localOffset + 26, true);
+  const extraLen = view.getUint16(entry.localOffset + 28, true);
+  const start = entry.localOffset + 30 + nameLen + extraLen;
+  const comp = new Uint8Array(buffer, start, entry.compSize);
+  if (entry.method === 0) return comp;
+  if (entry.method === 8) {
+    if (!window.DecompressionStream) throw new Error('Браузер не умеет распаковывать deflate, открой в Chrome');
+    const stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  throw new Error('Неподдерживаемый метод сжатия zip: ' + entry.method);
+}
+
+function decodeConvertedDimension(raw) {
+  const units = ['px', 'dp', 'sp', 'pt', 'in', 'mm'];
+  const unit = units[raw & 0xf] || 'dp';
+  const radix = (raw >> 4) & 0x3;
+  const mult = [1, 1 / 128, 1 / 65536, 1 / 8388608][radix] || 1;
+  let mantissa = raw >> 8;
+  if (mantissa & 0x800000) mantissa -= 0x1000000;
+  const factors = { px: 1, dp: 1, sp: 1, pt: 1.333, in: 96, mm: 3.7795 };
+  const converted = mantissa * mult * (factors[unit] || 1);
+  const suffix = unit === 'px' || unit === 'dp' || unit === 'sp' ? unit : 'px';
+  const rounded = Math.round(converted * 100) / 100;
+  return String(rounded) + suffix;
+}
+
+function parseStringPoolChunk(bytes, chunkOffset) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (offset) => view.getUint16(offset, true);
+  const u32 = (offset) => view.getUint32(offset, true);
+  const headerSize = u16(chunkOffset + 2);
+  const stringCount = u32(chunkOffset + 8);
+  const flags = u32(chunkOffset + 16);
+  const stringsStart = u32(chunkOffset + 20);
+  const isUtf8 = (flags & 0x100) !== 0;
+  const strings = [];
+  function readUtf8(offset) {
+    function readLength(pos) {
+      const first = bytes[pos];
+      if (first & 0x80) return [((first & 0x7f) << 8) | bytes[pos + 1], pos + 2];
+      return [first, pos + 1];
+    }
+    const [, afterChars] = readLength(offset);
+    const [byteLength, dataStart] = readLength(afterChars);
+    return new TextDecoder().decode(bytes.subarray(dataStart, dataStart + byteLength));
+  }
+  function readUtf16(offset) {
+    const first = u16(offset);
+    let pos = offset + 2;
+    let length = first;
+    if (first & 0x8000) {
+      length = ((first & 0x7fff) << 16) | u16(pos);
+      pos += 2;
+    }
+    return new TextDecoder('utf-16le').decode(bytes.subarray(pos, pos + length * 2));
+  }
+  for (let i = 0; i < stringCount; i++) {
+    const stringOffset = stringsStart + u32(chunkOffset + headerSize + i * 4);
+    try {
+      strings.push(isUtf8 ? readUtf8(chunkOffset + stringOffset) : readUtf16(chunkOffset + stringOffset));
+    } catch (error) {
+      strings.push('');
+    }
+  }
+  return strings;
+}
+
+function parseResourcesArsc(bytes) {
+  const result = new Map();
+  if (!bytes || bytes.length < 8) return result;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (offset) => view.getUint16(offset, true);
+  const u32 = (offset) => view.getUint32(offset, true);
+  if (u16(0) !== 2 && u16(0) !== 3) return result;
+  let globalStrings = [];
+  let offset = u16(2);
+  while (offset + 8 <= bytes.length) {
+    const chunkType = u16(offset);
+    const chunkHeader = u16(offset + 2);
+    const chunkSize = u32(offset + 4);
+    if (chunkSize <= 0) break;
+    if (chunkType === 0x0001) {
+      globalStrings = parseStringPoolChunk(bytes, offset);
+    } else if (chunkType === 0x0200) {
+      const packageId = bytes[offset + 8];
+      let typeStrings = [];
+      let keyStrings = [];
+      try { typeStrings = parseStringPoolChunk(bytes, offset + u32(offset + 268)); } catch (error) {}
+      let keyOffset = u32(offset + 284);
+      if (!keyOffset || u16(offset + keyOffset) !== 1) keyOffset = u32(offset + 276);
+      try { keyStrings = parseStringPoolChunk(bytes, offset + keyOffset); } catch (error) {}
+      let inner = offset + chunkHeader;
+      while (inner + 8 <= offset + chunkSize) {
+        const innerType = u16(inner);
+        const innerHeader = u16(inner + 2);
+        const innerSize = u32(inner + 4);
+        if (innerSize <= 0) break;
+        if (innerType === 0x0201) {
+          const typeId = bytes[inner + 8];
+          const entryCount = u32(inner + 12);
+          const entriesStart = u32(inner + 16);
+          const typeName = typeStrings[typeId - 1] || ('type' + typeId);
+          for (let i = 0; i < entryCount; i++) {
+            const entryOffset = u32(inner + innerHeader + i * 4);
+            if (entryOffset === 0xffffffff) continue;
+            const entryAt = inner + entriesStart + entryOffset;
+            if (entryAt + 8 > bytes.length) continue;
+            if (u16(entryAt + 2) & 0x0001) continue;
+            const keyIndex = u32(entryAt + 4);
+            const entryHeader = u16(entryAt);
+            const valueAt = entryAt + entryHeader;
+            if (valueAt + 8 > bytes.length) continue;
+            const dataType = bytes[valueAt + 3];
+            const dataValue = u32(valueAt + 4);
+            let value;
+            if (dataType === 0x03) value = globalStrings[dataValue] || '';
+            else if (dataType >= 0x1c && dataType <= 0x1f) value = '#' + dataValue.toString(16).padStart(8, '0');
+            else if (dataType === 0x05) value = decodeConvertedDimension(dataValue);
+            else if (dataType === 0x01) value = '@ref:0x' + dataValue.toString(16);
+            else value = String(dataValue);
+            const resourceId = (((packageId & 0xff) << 24) | ((typeId & 0xff) << 16) | (i & 0xffff)) >>> 0;
+            result.set(resourceId, { type: typeName, name: keyStrings[keyIndex] || ('entry' + i), value });
+          }
+        }
+        inner += innerSize;
+      }
+    }
+    offset += chunkSize;
+  }
+  return result;
+}
+
+function resolveConvertedRefs(node, resources) {
+  if (!resources || !resources.size) return;
+  convertedWalkNodes(node).forEach((item) => {
+    Object.entries(item.attrs).forEach(([key, value]) => {
+      if (typeof value !== 'string') return;
+      const match = value.match(/^@ref:0x([0-9a-f]+)$/i);
+      if (!match) return;
+      const info = resources.get(parseInt(match[1], 16) >>> 0);
+      if (!info) return;
+      if (info.type === 'string') item.attrs[key] = info.value;
+      else if (info.type === 'color') item.attrs[key] = info.value;
+      else if (info.type === 'drawable') item.attrs[key] = '@drawable/' + info.name;
+      else if (info.type === 'id') item.attrs[key] = '@id/' + info.name;
+      else if (info.type === 'layout') item.attrs[key] = '@layout/' + info.name;
+      else if (info.type === 'dimen') item.attrs[key] = info.value;
+    });
+  });
+}
+
+function parseAxmlBytes(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const u16 = (offset) => view.getUint16(offset, true);
+  const u32 = (offset) => view.getUint32(offset, true);
+  if (bytes.length < 8) throw new Error('Файл слишком короткий для бинарного XML');
+  let strings = [];
+  let poolFlags = 0;
+  let root = null;
+  const stack = [];
+
+  function readUtf8String(offset) {
+    function readLength(pos) {
+      const first = bytes[pos];
+      if (first & 0x80) return [((first & 0x7f) << 8) | bytes[pos + 1], pos + 2];
+      return [first, pos + 1];
+    }
+    const [, afterChars] = readLength(offset);
+    const [byteLength, dataStart] = readLength(afterChars);
+    return new TextDecoder().decode(bytes.subarray(dataStart, dataStart + byteLength));
+  }
+
+  function readUtf16String(offset) {
+    const first = u16(offset);
+    let pos = offset + 2;
+    let length = first;
+    if (first & 0x8000) {
+      length = ((first & 0x7fff) << 16) | u16(pos);
+      pos += 2;
+    }
+    return new TextDecoder('utf-16le').decode(bytes.subarray(pos, pos + length * 2));
+  }
+
+  let offset = u16(2);
+  while (offset + 8 <= bytes.length) {
+    const chunkType = u16(offset);
+    const chunkHeader = u16(offset + 2);
+    const chunkSize = u32(offset + 4);
+    if (chunkSize <= 0) break;
+    if (chunkType === 0x0001) {
+      const stringCount = u32(offset + 8);
+      poolFlags = u32(offset + 16);
+      const stringsStart = u32(offset + 20);
+      const isUtf8 = (poolFlags & 0x100) !== 0;
+      strings = [];
+      for (let i = 0; i < stringCount; i++) {
+        const stringOffset = stringsStart + u32(offset + chunkHeader + i * 4);
+        try {
+          strings.push(isUtf8 ? readUtf8String(offset + stringOffset) : readUtf16String(offset + stringOffset));
+        } catch (error) {
+          strings.push('');
+        }
+      }
+    } else if (chunkType === 0x0102) {
+      const nameIndex = u32(offset + 20);
+      const tag = (strings[nameIndex] || 'unknown').split('.').pop();
+      const attrStart = u16(offset + 24);
+      const attrCount = u16(offset + 28);
+      const attrs = {};
+      const attrOffset = offset + 16 + attrStart;
+      for (let i = 0; i < attrCount; i++) {
+        const base = attrOffset + i * 20;
+        if (base + 20 > offset + chunkSize) break;
+        const attrNameIndex = u32(base + 4);
+        const rawValue = view.getInt32(base + 8, true);
+        const dataType = view.getUint8(base + 15);
+        const dataValue = u32(base + 16);
+        let value;
+        if (rawValue !== -1 && strings[rawValue] !== undefined) {
+          value = strings[rawValue];
+        } else if (dataType === 0x03) {
+          value = strings[dataValue] || '';
+        } else if (dataType === 0x01) {
+          value = '@ref:0x' + dataValue.toString(16);
+        } else if (dataType === 0x10) {
+          value = String(view.getInt32(base + 16, true));
+        } else if (dataType === 0x12) {
+          value = dataValue !== 0 ? 'true' : 'false';
+        } else if (dataType >= 0x1c && dataType <= 0x1f) {
+          value = '#' + dataValue.toString(16).padStart(8, '0');
+        } else if (dataType === 0x05) {
+          value = decodeConvertedDimension(dataValue);
+        } else if (dataType === 0x04) {
+          value = String(view.getFloat32(base + 16, true));
+        } else {
+          value = String(dataValue);
+        }
+        attrs[strings[attrNameIndex] || ('attr' + i)] = value;
+      }
+      const element = { tag, attrs, children: [] };
+      if (stack.length) stack[stack.length - 1].children.push(element);
+      else if (!root) root = element;
+      stack.push(element);
+    } else if (chunkType === 0x0103) {
+      stack.pop();
+    }
+    offset += chunkSize;
+  }
+  if (!root) throw new Error('Не нашел корневой элемент в бинарном XML');
+  return root;
+}
+
+function parseDexStringsInBrowser(bytes) {
+  if (bytes.length < 0x40) return [];
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const stringCount = view.getUint32(0x38, true);
+  const stringIdsOffset = view.getUint32(0x3c, true);
+  const strings = [];
+  const decoder = new TextDecoder();
+  for (let i = 0; i < stringCount; i++) {
+    try {
+      let pos = view.getUint32(stringIdsOffset + i * 4, true);
+      while (bytes[pos] & 0x80) pos++;
+      pos++;
+      let end = pos;
+      while (end < bytes.length && bytes[end] !== 0) end++;
+      strings.push(decoder.decode(bytes.subarray(pos, end)));
+    } catch (error) {}
+  }
+  return strings;
+}
+
+function convertedWalkNodes(node, result = []) {
+  result.push(node);
+  node.children.forEach((child) => convertedWalkNodes(child, result));
+  return result;
+}
+
+function convertedNodeTexts(node) {
+  return convertedWalkNodes(node)
+    .map((item) => item.attrs.text)
+    .filter((text) => typeof text === 'string' && text && !text.startsWith('@'));
+}
+
+function convertedFindAll(node, tag, result = []) {
+  if (node.tag === tag) result.push(node);
+  node.children.forEach((child) => convertedFindAll(child, tag, result));
+  return result;
+}
+
+async function convertApkInBrowser(file, onProgress) {
+  const buffer = await file.arrayBuffer();
+  const entries = unzipApkEntries(buffer);
+  let resources = new Map();
+  const arscBytes = await readApkEntry(buffer, entries, 'resources.arsc');
+  if (arscBytes) {
+    try { resources = parseResourcesArsc(arscBytes); } catch (error) {}
+  }
+  onProgress(15, 'Читаю манифест...');
+  const manifestBytes = await readApkEntry(buffer, entries, 'AndroidManifest.xml');
+  if (!manifestBytes) throw new Error('В apk нет манифеста');
+  const manifestRoot = parseAxmlBytes(manifestBytes);
+  resolveConvertedRefs(manifestRoot, resources);
+  const packageName = typeof manifestRoot.attrs.package === 'string' ? manifestRoot.attrs.package : '';
+  const activities = convertedFindAll(manifestRoot, 'activity');
+  const mainActivity = activities.find((activity) => {
+    return convertedFindAll(manifestRoot, 'action').some((action) => action.attrs.name === 'android.intent.action.MAIN');
+  }) || activities[0];
+  const activityName = mainActivity && typeof mainActivity.attrs.name === 'string' ? mainActivity.attrs.name : '';
+
+  const layoutNames = [...entries.keys()].filter((name) => /^res\/layout\/[^/]+\.xml$/.test(name));
+  if (!layoutNames.length) throw new Error('В apk нет layout ресурсов');
+  const layouts = {};
+  let parsedCount = 0;
+  for (const layoutEntryName of layoutNames) {
+    try {
+      const bytes = await readApkEntry(buffer, entries, layoutEntryName);
+      const layoutTree = parseAxmlBytes(bytes);
+      resolveConvertedRefs(layoutTree, resources);
+      layouts[layoutEntryName.split('/').pop().replace(/\.xml$/, '')] = layoutTree;
+    } catch (error) {}
+    parsedCount++;
+    onProgress(15 + Math.round(parsedCount / layoutNames.length * 50), 'Читаю экраны: ' + parsedCount + ' из ' + layoutNames.length);
+  }
+
+  const drawables = {};
+  for (const drawableName of entries.keys()) {
+    if (/^res\/drawable\/[^/]+\.xml$/.test(drawableName)) {
+      try {
+        const drawableBytes = await readApkEntry(buffer, entries, drawableName);
+        const drawableTree = parseAxmlBytes(drawableBytes);
+        resolveConvertedRefs(drawableTree, resources);
+        const drawableInfo = convertedExtractDrawable(drawableTree);
+        if (drawableInfo) drawables[drawableName.split('/').pop().replace(/\.xml$/, '')] = drawableInfo;
+      } catch (error) {}
+    }
+  }
+
+  onProgress(75, 'Ищу логику в dex...');
+  let dexStrings = [];
+  for (const name of entries.keys()) {
+    if (/^classes\d*\.dex$/.test(name.split('/').pop())) {
+      const bytes = await readApkEntry(buffer, entries, name);
+      if (bytes) dexStrings = dexStrings.concat(parseDexStringsInBrowser(bytes));
+    }
+  }
+
+  let layoutName = null;
+  if (activityName) {
+    const snake = activityName.split('.').pop().replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+    for (const candidate of ['activity_' + snake, snake, 'main', 'activity_main']) {
+      if (layouts[candidate]) {
+        layoutName = candidate;
+        break;
+      }
+    }
+  }
+  if (!layoutName) {
+    let bestScore = -1;
+    for (const [name, tree] of Object.entries(layouts)) {
+      const score = convertedWalkNodes(tree).length;
+      if (score > bestScore) {
+        bestScore = score;
+        layoutName = name;
+      }
+    }
+  }
+
+  const tree = layouts[layoutName];
+  const texts = convertedNodeTexts(tree);
+  const digitLabels = new Set(texts.filter((text) => /^[0-9]$/.test(text.trim())));
+  const dexHasCalc = dexStrings.some((value) => value.startsWith('L') && value.toLowerCase().includes('calc'));
+  const isCalculator = (packageName + activityName).toLowerCase().includes('calc') || dexHasCalc ||
+    (digitLabels.size >= 4 && texts.includes('='));
+
+  const application = convertedFindAll(manifestRoot, 'application')[0];
+  let appName = '';
+  if (application && typeof application.attrs.label === 'string' && !application.attrs.label.startsWith('@')) {
+    appName = application.attrs.label;
+  }
+  if (!appName && packageName) {
+    appName = packageName.split('.').pop().replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+  }
+  if (!appName) appName = file.name.replace(/\.apk$/i, '');
+
+  const appId = packageName ? packageName.replace(/[^A-Za-z0-9_]/g, '_') : 'converted_app';
+  onProgress(95, 'Собираю приложение...');
+  return {
+    id: appId,
+    name: appName,
+    icon: isCalculator ? 'calculate' : 'apps',
+    calculator: isCalculator,
+    tree,
+    drawables,
+    packageName,
+    layout: layoutName,
+  };
+}
+
+function convertedExtractDrawable(tree) {
+  if (!tree || tree.tag !== 'shape') return null;
+  const byTag = {};
+  tree.children.forEach((child) => {
+    if (!byTag[child.tag]) byTag[child.tag] = child.attrs;
+  });
+  const radius = byTag.corners ? byTag.corners.radius : null;
+  if (byTag.gradient) {
+    return {
+      kind: 'gradient',
+      angle: byTag.gradient.angle || '0',
+      start: byTag.gradient.startColor || '',
+      end: byTag.gradient.endColor || '',
+      radius,
+    };
+  }
+  if (byTag.solid) {
+    return {
+      kind: 'solid',
+      color: byTag.solid.color || '',
+      radius,
+      stroke: byTag.stroke ? byTag.stroke.color : null,
+      strokeWidth: byTag.stroke ? byTag.stroke.width : null,
+    };
+  }
+  return null;
+}
+
+function convertedDimensionCss(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (trimmed === '-1') return '100%';
+  if (trimmed === '-2') return 'auto';
+  if (trimmed === 'match_parent') return '100%';
+  if (trimmed === 'wrap_content') return 'auto';
+  const match = trimmed.match(/^(-?[\d.]+)(dp|sp)$/);
+  if (match) return Math.round(parseFloat(match[1])) + 'px';
+  if (/^-?[\d.]+$/.test(trimmed)) return Math.round(parseFloat(trimmed)) + 'px';
+  return null;
+}
+
+function convertedColorCss(value) {
+  if (typeof value !== 'string' || !value.startsWith('#')) return null;
+  const digits = value.slice(1);
+  if (digits.length === 8 && digits.slice(0, 2).toLowerCase() === 'ff') return '#' + digits.slice(2);
+  if (digits.length === 8) {
+    const alpha = (parseInt(digits.slice(0, 2), 16) / 255).toFixed(2);
+    const red = parseInt(digits.slice(2, 4), 16);
+    const green = parseInt(digits.slice(4, 6), 16);
+    const blue = parseInt(digits.slice(6, 8), 16);
+    return `rgb(${red} ${green} ${blue} / ${alpha})`;
+  }
+  return value;
+}
+
+function convertedStyle(node, parentTag, drawables) {
+  const attrs = node.attrs;
+  const styles = [];
+  const width = convertedDimensionCss(attrs.layout_width);
+  if (width) styles.push('width:' + width);
+  const height = convertedDimensionCss(attrs.layout_height);
+  if (height) styles.push('height:' + height);
+  const padding = convertedDimensionCss(attrs.padding);
+  if (padding) styles.push('padding:' + padding);
+  ['Left', 'Top', 'Right', 'Bottom'].forEach((side) => {
+    const sidePadding = convertedDimensionCss(attrs['padding' + side]);
+    if (sidePadding) styles.push('padding-' + side.toLowerCase() + ':' + sidePadding);
+    const sideMargin = convertedDimensionCss(attrs['margin' + side]);
+    if (sideMargin) styles.push('margin-' + side.toLowerCase() + ':' + sideMargin);
+  });
+  const margin = convertedDimensionCss(attrs.margin);
+  if (margin) styles.push('margin:' + margin);
+  if (typeof attrs.textSize === 'string') {
+    const sizeMatch = attrs.textSize.trim().match(/^([\d.]+)sp$/);
+    if (sizeMatch) styles.push('font-size:' + Math.round(parseFloat(sizeMatch[1])) + 'px');
+  }
+  const textColor = convertedColorCss(attrs.textColor);
+  if (textColor) styles.push('color:' + textColor);
+  const backgroundRaw = attrs.background;
+  if (typeof backgroundRaw === 'string' && backgroundRaw.startsWith('@drawable/')) {
+    const drawable = drawables ? drawables[backgroundRaw.split('/').pop()] : null;
+    if (drawable) {
+      if (drawable.kind === 'gradient') {
+        const start = convertedColorCss(drawable.start);
+        const end = convertedColorCss(drawable.end);
+        if (start && end) {
+          const cssAngle = (90 - parseFloat(drawable.angle || '0')) % 360;
+          styles.push('background:linear-gradient(' + cssAngle + 'deg,' + start + ',' + end + ')');
+        }
+      } else if (drawable.kind === 'solid') {
+        const solidColor = convertedColorCss(drawable.color);
+        if (solidColor) styles.push('background:' + solidColor);
+        const strokeColor = convertedColorCss(drawable.stroke);
+        if (strokeColor) {
+          styles.push('border:' + (convertedDimensionCss(drawable.strokeWidth) || '1px') + ' solid ' + strokeColor);
+        }
+      }
+      const radius = convertedDimensionCss(drawable.radius);
+      if (radius) styles.push('border-radius:' + radius);
+    }
+  } else {
+    const background = convertedColorCss(backgroundRaw);
+    if (background) styles.push('background:' + background);
+  }
+  if (typeof attrs.textStyle === 'string') {
+    if (attrs.textStyle.includes('bold')) styles.push('font-weight:700');
+    if (attrs.textStyle.includes('italic')) styles.push('font-style:italic');
+  }
+  if (typeof attrs.gravity === 'string' && attrs.gravity.includes('center')) styles.push('text-align:center');
+  if (parentTag === 'LinearLayout' && attrs.layout_weight != null) {
+    const weight = parseFloat(attrs.layout_weight);
+    if (!Number.isNaN(weight)) styles.push('flex:' + weight + ' 1 0px');
+  }
+  if (attrs.visibility === 'gone') styles.push('display:none');
+  return styles.join(';');
+}
+
+function convertedAssignRefs(root) {
+  const used = new Set();
+  let counter = 0;
+  function visit(node) {
+    let ref = null;
+    const rawId = node.attrs.id;
+    if (typeof rawId === 'string' && rawId) {
+      let pure = rawId.includes('/') ? rawId.split('/').pop() : rawId;
+      if (pure.startsWith('@ref:')) pure = 'view_' + pure.split('0x').pop().replace(/^0+/, '');
+      pure = pure.replace(/[^A-Za-z0-9_]/g, '_');
+      if (pure) {
+        ref = pure;
+        let suffix = 2;
+        while (used.has(ref)) {
+          ref = pure + '_' + suffix;
+          suffix++;
+        }
+      }
+    }
+    if (!ref) {
+      counter++;
+      ref = 'view_' + counter;
+    }
+    used.add(ref);
+    node._ref = ref;
+    node.children.forEach(visit);
+  }
+  visit(root);
+}
+
+function convertedFindDisplay(root) {
+  const nodes = convertedWalkNodes(root);
+  for (const node of nodes) {
+    if ((node.tag === 'TextView' || node.tag === 'EditText') && /display|result|screen|output|value/i.test(node._ref || '')) {
+      return node._ref;
+    }
+  }
+  for (const node of nodes) {
+    if (node.tag === 'TextView' && String(node.attrs.text || '').trim() === '0') return node._ref;
+  }
+  const firstText = nodes.find((node) => node.tag === 'TextView');
+  return firstText ? firstText._ref : '';
+}
+
+const CONVERTED_WIDGETS = {
+  LinearLayout: ['div', 'converted-layout-vertical'],
+  FrameLayout: ['div', 'converted-layout'],
+  ConstraintLayout: ['div', 'converted-layout'],
+  RelativeLayout: ['div', 'converted-layout'],
+  TableLayout: ['div', 'converted-layout'],
+  GridLayout: ['div', 'converted-layout'],
+  ScrollView: ['div', 'converted-scroll'],
+  HorizontalScrollView: ['div', 'converted-scroll'],
+  TextView: ['div', 'converted-text'],
+  Button: ['button', 'btn converted-button'],
+  EditText: ['input', 'text-field converted-input'],
+  ImageView: ['div', 'converted-image'],
+  ImageButton: ['button', 'converted-image-button'],
+  Switch: ['label', 'converted-toggle-row'],
+  CheckBox: ['label', 'converted-toggle-row'],
+  ToggleButton: ['label', 'converted-toggle-row'],
+  SeekBar: ['input', 'slider converted-range'],
+  ProgressBar: ['div', 'converted-progress'],
+  RecyclerView: ['div', 'converted-list'],
+  ListView: ['div', 'converted-list'],
+  Toolbar: ['div', 'converted-toolbar'],
+  WebView: ['div', 'converted-webview'],
+  Spinner: ['button', 'btn converted-button converted-spinner'],
+  RadioGroup: ['div', 'converted-layout'],
+  RadioButton: ['label', 'converted-toggle-row'],
+};
+
+const CONVERTED_CSS = [
+  '.converted-screen{display:flex;flex-direction:column;gap:12px;height:100%}',
+  '.converted-layout-vertical{display:flex;flex-direction:column;gap:8px}',
+  '.converted-layout-horizontal{display:flex;flex-direction:row;gap:8px;align-items:center}',
+  '.converted-layout{display:flex;flex-direction:column;gap:8px}',
+  '.converted-text{min-width:0}',
+  '.converted-button{min-height:44px}',
+  '.converted-input{width:100%}',
+  '.converted-image{display:grid;place-items:center;width:56px;height:56px;border-radius:16px;background:var(--con2);color:var(--pri)}',
+  '.converted-image-button{width:44px;height:44px;display:grid;place-items:center;padding:0}',
+  '.converted-list{display:flex;flex-direction:column;gap:8px;overflow-y:auto}',
+  '.converted-scroll{overflow-y:auto}',
+  '.converted-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 4px}',
+  '.converted-range{width:100%;accent-color:var(--pri)}',
+  '.converted-progress{height:8px;border-radius:999px;background:color-mix(in srgb, var(--on) 18%, transparent);overflow:hidden}',
+  '.converted-progress-fill{height:100%;border-radius:inherit;background:var(--pri)}',
+  '.converted-toolbar{display:flex;align-items:center;gap:10px;min-height:48px;font-weight:700}',
+  '.converted-webview{display:grid;place-items:center;min-height:160px;border-radius:20px;background:var(--con2);opacity:0.8}',
+  '.converted-box{display:flex;flex-direction:column;gap:8px}',
+].join('\n');
+
+const CONVERTED_CALC_LABELS = new Set(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', ',', '+', '-', '\u2212', '*', '\u00d7', '/', '\u00f7', '=', 'AC', 'C', '%', '\u232b', '\u2190', '+/-', '\u00b1']);
+
+function buildConvertedAppDef(data) {
+  return {
+    id: data.id,
+    name: data.name,
+    icon: data.icon,
+    converted: true,
+    render(ui) {
+      convertedAssignRefs(data.tree);
+      const views = {};
+      const scopeClass = 'converted-' + data.id;
+      const scopedCss = CONVERTED_CSS.split('\n').map((line) => {
+        const dotIndex = line.indexOf('{');
+        const selector = line.slice(0, dotIndex);
+        const rest = line.slice(dotIndex);
+        const prefixed = selector.startsWith('.converted-screen')
+          ? '.' + scopeClass + selector
+          : '.' + scopeClass + ' ' + selector;
+        return prefixed + rest;
+      }).join('\n');
+      ui.el('style', '', scopedCss, ui.root);
+
+      const screen = ui.el('div', 'converted-screen ' + scopeClass, null, ui.root);
+      const calcDisplayId = data.calculator ? convertedFindDisplay(data.tree) : '';
+      let calcDisplayValue = '0';
+      let calcStoredValue = null;
+      let calcOperator = null;
+      let calcWaiting = false;
+
+      function formatCalcValue(value) {
+        if (!isFinite(value)) return 'Ошибка';
+        return String(parseFloat(value.toPrecision(12)));
+      }
+      function showCalcValue() {
+        const display = views[calcDisplayId];
+        if (display) display.textContent = calcDisplayValue;
+      }
+      function calculateCalc(left, right, operator) {
+        if (operator === '+') return left + right;
+        if (operator === '-') return left - right;
+        if (operator === '*') return left * right;
+        if (operator === '/') return right === 0 ? NaN : left / right;
+        return right;
+      }
+      function pressCalcButton(rawLabel) {
+        const label = rawLabel.replace('\u2212', '-').replace('\u00d7', '*').replace('\u00f7', '/').replace(',', '.').trim();
+        if (label === 'AC') {
+          calcDisplayValue = '0';
+          calcStoredValue = null;
+          calcOperator = null;
+          calcWaiting = false;
+        } else if (label === 'C' || label === '\u232b' || label === '\u2190') {
+          if (!calcWaiting) calcDisplayValue = calcDisplayValue.length > 1 ? calcDisplayValue.slice(0, -1) : '0';
+        } else if (label === '+/-' || label === '\u00b1') {
+          calcDisplayValue = calcDisplayValue.startsWith('-') ? calcDisplayValue.slice(1) : '-' + calcDisplayValue;
+        } else if (label === '%') {
+          calcDisplayValue = formatCalcValue(parseFloat(calcDisplayValue) / 100);
+        } else if (/^[0-9.]$/.test(label)) {
+          if (calcWaiting) {
+            calcDisplayValue = label === '.' ? '0.' : label;
+            calcWaiting = false;
+          } else if (label === '.') {
+            if (!calcDisplayValue.includes('.')) calcDisplayValue += '.';
+          } else if (calcDisplayValue === '0') {
+            calcDisplayValue = label;
+          } else if (calcDisplayValue.replace('-', '').replace('.', '').length < 12) {
+            calcDisplayValue += label;
+          }
+        } else if (label === '=') {
+          if (calcStoredValue !== null && calcOperator) {
+            calcDisplayValue = formatCalcValue(calculateCalc(calcStoredValue, parseFloat(calcDisplayValue), calcOperator));
+            calcStoredValue = null;
+            calcOperator = null;
+            calcWaiting = true;
+          }
+        } else if (['+', '-', '*', '/'].indexOf(label) >= 0) {
+          const inputValue = parseFloat(calcDisplayValue);
+          if (calcStoredValue !== null && calcOperator && !calcWaiting) {
+            calcStoredValue = calculateCalc(calcStoredValue, inputValue, calcOperator);
+            calcDisplayValue = formatCalcValue(calcStoredValue);
+          } else {
+            calcStoredValue = inputValue;
+          }
+          calcOperator = label;
+          calcWaiting = true;
+        }
+        showCalcValue();
+      }
+
+      function buildNode(node, parentEl, parentTag) {
+        const tag = node.tag;
+        const ref = node._ref;
+        const text = typeof node.attrs.text === 'string' && !node.attrs.text.startsWith('@') ? node.attrs.text : '';
+        const style = convertedStyle(node, parentTag, data.drawables);
+        let element;
+
+        if (tag === 'Switch' || tag === 'CheckBox' || tag === 'ToggleButton' || tag === 'RadioButton') {
+          element = ui.el('label', 'converted-toggle-row', null, parentEl);
+          ui.el('span', '', text, element);
+          const input = ui.el('input', 'switch', null, element);
+          input.type = 'checkbox';
+          input.checked = node.attrs.checked === 'true';
+          views[ref] = input;
+          element.setAttribute('data-converted-id', ref);
+          if (style) element.style.cssText = style;
+          return element;
+        }
+
+        if (tag === 'EditText') {
+          element = ui.el('input', 'text-field converted-input', null, parentEl);
+          const inputType = typeof node.attrs.inputType === 'string' ? node.attrs.inputType : '';
+          element.type = inputType.includes('password') ? 'password' : 'text';
+          element.placeholder = text;
+          views[ref] = element;
+          element.setAttribute('data-converted-id', ref);
+          if (style) element.style.cssText = style;
+          return element;
+        }
+
+        if (tag === 'SeekBar') {
+          element = ui.el('input', 'slider converted-range', null, parentEl);
+          element.type = 'range';
+          element.min = node.attrs.min || '0';
+          element.max = node.attrs.max || '100';
+          element.value = node.attrs.progress || '0';
+          views[ref] = element;
+          element.setAttribute('data-converted-id', ref);
+          return element;
+        }
+
+        if (tag === 'ProgressBar') {
+          element = ui.el('div', 'converted-progress', null, parentEl);
+          const fill = ui.el('div', 'converted-progress-fill', null, element);
+          fill.style.width = (node.attrs.progress || '0') + '%';
+          views[ref] = element;
+          element.setAttribute('data-converted-id', ref);
+          if (style) element.style.cssText = style;
+          return element;
+        }
+
+        let htmlTag = 'div';
+        let className = 'converted-box';
+        const mapping = CONVERTED_WIDGETS[tag];
+        if (mapping) {
+          htmlTag = mapping[0];
+          className = mapping[1];
+        }
+        if (tag === 'LinearLayout' && node.attrs.orientation === 'horizontal') {
+          htmlTag = 'div';
+          className = 'converted-layout-horizontal';
+        }
+        const elementText = tag === 'TextView' || tag === 'Button' || tag === 'Spinner' ? text : null;
+        element = ui.el(htmlTag, className, elementText, parentEl);
+        views[ref] = element;
+        element.setAttribute('data-converted-id', ref);
+        if (style) element.style.cssText = style;
+
+        if (tag === 'ImageView' || tag === 'ImageButton') {
+          const src = typeof node.attrs.src === 'string' ? node.attrs.src : '';
+          let iconName = 'image';
+          if (src.includes('calc')) iconName = 'calculate';
+          else if (src.includes('music')) iconName = 'music_note';
+          else if (src.includes('setting')) iconName = 'settings';
+          else if (src.includes('search')) iconName = 'search';
+          else if (src.includes('home')) iconName = 'home';
+          else if (src.includes('star')) iconName = 'star';
+          ui.icon(iconName, element);
+        }
+        if (tag === 'WebView') element.textContent = 'WebView пока не поддерживается';
+
+        node.children.forEach((child) => buildNode(child, element, tag));
+
+        if ((tag === 'Button' || tag === 'ImageButton') && data.calculator && CONVERTED_CALC_LABELS.has(text.trim())) {
+          element.onclick = () => pressCalcButton(text.trim());
+        } else if (tag === 'Button' || tag === 'ImageButton') {
+          element.onclick = () => ui.toast('Кнопка пока без логики');
+        }
+        return element;
+      }
+
+      buildNode(data.tree, screen, '');
+    },
+  };
+}
+
+function registerConvertedApp(data) {
+  PuUI.app(buildConvertedAppDef(data));
+}
+
+function saveConvertedApp(data) {
+  try {
+    const key = 'puui.convertedApps.v1';
+    const all = JSON.parse(localStorage.getItem(key) || '{}');
+    all[data.id] = data;
+    localStorage.setItem(key, JSON.stringify(all));
+  } catch (error) {}
+}
+
+PuUI.app({
+  id: 'apk-converter',
+  name: 'Конвертер APK',
+  icon: 'upload',
+  render(ui) {
+    const wrap = ui.el('div', 'apk-converter', null, ui.root);
+    ui.title('Конвертер APK');
+    ui.text('Загрузите .apk файл. Конвертер соберет приложение PuUI и вынесет его на рабочий стол. Калькуляторы получат рабочую логику кнопок сразу.');
+
+    const dropzone = ui.el('div', 'apk-dropzone', null, wrap);
+    ui.icon('upload', dropzone);
+    ui.el('div', '', 'Перетащите .apk сюда или нажмите, чтобы выбрать файл', dropzone);
+
+    const fileInput = ui.el('input', '', null, dropzone);
+    fileInput.type = 'file';
+    fileInput.accept = '.apk,application/vnd.android.package-archive';
+    fileInput.style.display = 'none';
+    fileInput.setAttribute('aria-label', 'Файл APK');
+
+    const progressBar = ui.el('div', 'widget-bar', null, wrap);
+    progressBar.style.display = 'none';
+    const progressFill = ui.el('div', 'widget-bar-fill', null, progressBar);
+    const status = ui.el('div', 'apk-status', 'Жду файл приложения', wrap);
+
+    async function handleFile(file) {
+      if (!file) return;
+      progressBar.style.display = '';
+      progressFill.style.width = '0%';
+      status.textContent = 'Читаю apk...';
+      try {
+        const data = await convertApkInBrowser(file, (percent, text) => {
+          progressFill.style.width = percent + '%';
+          status.textContent = text;
+        });
+        registerConvertedApp(data);
+        saveConvertedApp(data);
+        status.textContent = 'Готово: ' + data.name + ' уже на рабочем столе';
+        ui.toast('Сконвертировано: ' + data.name);
+        setTimeout(() => ui.open(), 700);
+      } catch (error) {
+        progressBar.style.display = 'none';
+        status.textContent = 'Ошибка: ' + error.message;
+      }
+    }
+
+    dropzone.onclick = (event) => {
+      if (event.target !== fileInput) fileInput.click();
+    };
+    fileInput.onchange = () => {
+      handleFile(fileInput.files[0]);
+      fileInput.value = '';
+    };
+    dropzone.ondragover = (event) => {
+      event.preventDefault();
+      dropzone.classList.add('dragging');
+    };
+    dropzone.ondragleave = () => dropzone.classList.remove('dragging');
+    dropzone.ondrop = (event) => {
+      event.preventDefault();
+      dropzone.classList.remove('dragging');
+      handleFile(event.dataTransfer.files[0]);
+    };
+  },
+});
+
+try {
+  const savedConverted = JSON.parse(localStorage.getItem('puui.convertedApps.v1') || '{}');
+  Object.values(savedConverted).forEach((data) => registerConvertedApp(data));
+} catch (error) {}
+
 PuUI.app({
   id: 'settings',
   name: 'Настройки',

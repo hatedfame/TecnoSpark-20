@@ -87,6 +87,10 @@ def dimension_css(value, is_height=False):
     if not isinstance(value, str):
         return None
     value = value.strip()
+    if value == '-1':
+        return '100%'
+    if value == '-2':
+        return 'auto'
     if value == 'match_parent':
         return '100%' if is_height else '100%'
     if value == 'wrap_content':
@@ -121,7 +125,7 @@ def color_css(value):
     return None
 
 
-def style_for(node, parent_tag):
+def style_for(node, parent_tag, drawables=None):
     attrs = node['attrs']
     styles = []
     width = dimension_css(attrs.get('layout_width'), False)
@@ -152,9 +156,40 @@ def style_for(node, parent_tag):
     text_color = color_css(attrs.get('textColor'))
     if text_color:
         styles.append(f'color:{text_color}')
-    background = color_css(attrs.get('background'))
-    if background:
-        styles.append(f'background:{background}')
+    background_raw = attrs.get('background')
+    if isinstance(background_raw, str) and background_raw.startswith('@drawable/'):
+        drawable = (drawables or {}).get(background_raw.rsplit('/', 1)[-1])
+        if drawable:
+            if drawable['kind'] == 'gradient':
+                start = color_css(drawable.get('start'))
+                end = color_css(drawable.get('end'))
+                if start and end:
+                    try:
+                        css_angle = (90 - float(drawable.get('angle') or 0)) % 360
+                    except (TypeError, ValueError):
+                        css_angle = 90
+                    styles.append(f'background:linear-gradient({css_angle}deg,{start},{end})')
+            elif drawable['kind'] == 'solid':
+                solid_color = color_css(drawable.get('color'))
+                if solid_color:
+                    styles.append(f'background:{solid_color}')
+                stroke_color = color_css(drawable.get('stroke'))
+                if stroke_color:
+                    stroke_width = dimension_css(drawable.get('stroke_width')) or '1px'
+                    styles.append(f'border:{stroke_width} solid {stroke_color}')
+            radius = dimension_css(drawable.get('radius'))
+            if radius:
+                styles.append(f'border-radius:{radius}')
+    else:
+        background = color_css(background_raw)
+        if background:
+            styles.append(f'background:{background}')
+    text_style = attrs.get('textStyle', '')
+    if isinstance(text_style, str):
+        if 'bold' in text_style:
+            styles.append('font-weight:700')
+        if 'italic' in text_style:
+            styles.append('font-style:italic')
     gravity = attrs.get('gravity', '')
     if isinstance(gravity, str) and 'center' in gravity:
         styles.append('text-align:center')
@@ -393,7 +428,7 @@ def generate_app(app, handlers, logic_report):
         ref = refs.get(id(node), '')
         text = resolved_text(node)
         indent = '  ' * depth
-        style = style_for(node, parent_tag)
+        style = style_for(node, parent_tag, app.get('drawables'))
 
         if tag == 'LinearLayout' and node['attrs'].get('orientation') == 'horizontal':
             html_tag, base_class = ('div', 'converted-layout-horizontal')

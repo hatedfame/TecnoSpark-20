@@ -94,6 +94,17 @@ def parse_string_pool(data, chunk_offset):
     return strings
 
 
+def decode_dimension_value(raw):
+    units = ['px', 'dp', 'sp', 'pt', 'in', 'mm']
+    unit = units[raw & 0xF] if (raw & 0xF) < len(units) else 'dp'
+    radix = (raw >> 4) & 0x3
+    multiplier = [1, 1 / 128, 1 / 65536, 1 / 8388608][radix]
+    mantissa = raw >> 8
+    if mantissa & 0x800000:
+        mantissa -= 0x1000000
+    return mantissa * multiplier, unit
+
+
 def _typed_value(data_type, value):
     if data_type == 0x03:
         return ('string_ref', value)
@@ -111,6 +122,8 @@ def _typed_value(data_type, value):
         return ('color', value)
     if data_type == 0x04:
         return ('float', struct.unpack('<f', struct.pack('<I', value))[0])
+    if data_type == 0x05:
+        return ('dimension', decode_dimension_value(value))
     return ('raw', value)
 
 
@@ -165,6 +178,80 @@ def parse_axml(data):
     if root is None:
         raise ValueError('Не нашел корневой элемент в AXML')
     return root
+
+
+def parse_resources_arsc(data):
+    result = {}
+    if len(data) < 8 or _u16(data, 0) not in (2, 3):
+        return result
+    global_strings = []
+    offset = _u16(data, 2)
+    while offset + 8 <= len(data):
+        chunk_type, chunk_header, chunk_size = struct.unpack_from('<HHI', data, offset)
+        if chunk_size <= 0:
+            break
+        if chunk_type == 0x0001:
+            global_strings = parse_string_pool(data, offset)
+        elif chunk_type == 0x0200:
+            package_id = data[offset + 8]
+            type_strings, key_strings = [], []
+            try:
+                type_strings = parse_string_pool(data, offset + _u32(data, offset + 268))
+            except Exception:
+                pass
+            key_offset = _u32(data, offset + 284)
+            if not key_offset or _u16(data, offset + key_offset) != 1:
+                key_offset = _u32(data, offset + 276)
+            try:
+                key_strings = parse_string_pool(data, offset + key_offset)
+            except Exception:
+                pass
+            inner = offset + chunk_header
+            while inner + 8 <= offset + chunk_size:
+                inner_type, inner_header, inner_size = struct.unpack_from('<HHI', data, inner)
+                if inner_size <= 0:
+                    break
+                if inner_type == 0x0201:
+                    type_id = data[inner + 8]
+                    entry_count = _u32(data, inner + 12)
+                    entries_start = _u32(data, inner + 16)
+                    type_name = type_strings[type_id - 1] if 1 <= type_id <= len(type_strings) else f'type{type_id}'
+                    for index in range(entry_count):
+                        try:
+                            entry_offset = _u32(data, inner + inner_header + index * 4)
+                        except Exception:
+                            break
+                        if entry_offset == 0xFFFFFFFF:
+                            continue
+                        entry_at = inner + entries_start + entry_offset
+                        try:
+                            flags = _u16(data, entry_at + 2)
+                            if flags & 0x0001:
+                                continue
+                            key_index = _u32(data, entry_at + 4)
+                            entry_header = _u16(data, entry_at)
+                            value_at = entry_at + entry_header
+                            data_type = data[value_at + 3]
+                            data_value = _u32(data, value_at + 4)
+                        except Exception:
+                            continue
+                        if data_type == 0x03:
+                            value = global_strings[data_value] if data_value < len(global_strings) else ''
+                        elif data_type in (0x1C, 0x1D, 0x1E, 0x1F):
+                            value = f'#{data_value:08x}'
+                        elif data_type == 0x05:
+                            number, unit = decode_dimension_value(data_value)
+                            value = f'{int(number) if float(number).is_integer() else number}{unit}'
+                        elif data_type == 0x01:
+                            value = f'@ref:0x{data_value:08x}'
+                        else:
+                            value = str(data_value)
+                        entry_name = key_strings[key_index] if key_index < len(key_strings) else f'entry{index}'
+                        resource_id = (package_id << 24) | (type_id << 16) | index
+                        result[resource_id] = {'type': type_name, 'name': entry_name, 'value': value}
+                inner += inner_size
+        offset += chunk_size
+    return result
 
 
 def parse_dex_strings(data):
